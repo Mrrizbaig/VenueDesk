@@ -1,0 +1,217 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@import "@fontsource-variable/cormorant-garamond";
+@import "@fontsource-variable/inter";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+    /* Typography */
+    --font-heading: "Cormorant Garamond Variable", serif;
+    --font-sans: "Inter Variable", sans-serif;
+
+    /* Standard shadcn semantic colors */
+    --color-background: var(--background);
+    --color-foreground: var(--foreground);
+
+    --color-card: var(--card);
+    --color-card-foreground: var(--card-foreground);
+
+    --color-popover: var(--popover);
+    --color-popover-foreground: var(--popover-foreground);
+
+    --color-primary: var(--primary);
+    --color-primary-foreground: var(--primary-foreground);
+
+    --color-secondary: var(--secondary);
+    --color-secondary-foreground: var(--secondary-foreground);
+
+    --color-muted: var(--muted);
+    --color-muted-foreground: var(--muted-foreground);
+
+    --color-accent: var(--accent);
+    --color-accent-foreground: var(--accent-foreground);
+
+    --color-destructive: var(--destructive);
+
+    --color-border: var(--border);
+    --color-input: var(--input);
+    --color-ring: var(--ring);
+
+    /* Our custom Sudarshan colors */
+    --color-maroon: var(--maroon);
+    --color-deep-maroon: var(--deep-maroon);
+    --color-champagne: var(--champagne);
+    --color-ivory: var(--ivory);
+    --color-soft-beige: var(--soft-beige);
+
+    /* Radius */
+    --radius-sm: calc(var(--radius) * 0.6);
+    --radius-md: calc(var(--radius) * 0.8);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-2xl: calc(var(--radius) * 1.8);
+    --radius-3xl: calc(var(--radius) * 2.2);
+}
+
+:root {
+    /*
+       SUDARSHAN BRAND COLORS
+        */
+
+    --maroon: #7A1020;
+    --deep-maroon: #4A0712;
+    --champagne: #C8A96B;
+
+    /*
+       SURFACE COLORS
+     */
+
+    --ivory: #FAF6F0;
+    --soft-beige: #EFE4D5;
+
+    /*
+       SHADCN SEMANTIC TOKENS
+       */
+
+    --background: #FAF6F0;
+    --foreground: #2B2020;
+
+    --card: #FFFFFF;
+    --card-foreground: #2B2020;
+
+    --popover: #FFFFFF;
+    --popover-foreground: #2B2020;
+
+    --primary: #7A1020;
+    --primary-foreground: #FFFFFF;
+
+    --secondary: #EFE4D5;
+    --secondary-foreground: #4A0712;
+
+    --muted: #F2EBE3;
+    --muted-foreground: #756868;
+
+    --accent: #F3E9D7;
+    --accent-foreground: #4A0712;
+
+    --destructive: #A61B2B;
+
+    --border: rgba(74, 7, 18, 0.12);
+    --input: rgba(74, 7, 18, 0.14);
+    --ring: rgba(122, 16, 32, 0.35);
+
+    /* Base radius */
+    --radius: 0.8rem;
+
+    /*
+       CHART COLORS
+       Kept for shadcn compatibility
+       */
+
+    --chart-1: #7A1020;
+    --chart-2: #C8A96B;
+    --chart-3: #4A0712;
+    --chart-4: #B8875B;
+    --chart-5: #756868;
+
+    /*
+       SIDEBAR COLORS
+       Future owner dashboard
+       */
+
+    --sidebar: #FFFFFF;
+    --sidebar-foreground: #2B2020;
+    --sidebar-primary: #7A1020;
+    --sidebar-primary-foreground: #FFFFFF;
+    --sidebar-accent: #F3E9D7;
+    --sidebar-accent-foreground: #4A0712;
+    --sidebar-border: rgba(74, 7, 18, 0.12);
+    --sidebar-ring: rgba(122, 16, 32, 0.35);
+}
+
+/*
+   DARK MODE
+   Not used heavily in V1 yet, but keeping it prepared.
+    */
+
+.dark {
+    --background: #1F0B10;
+    --foreground: #FAF6F0;
+
+    --card: #2B1117;
+    --card-foreground: #FAF6F0;
+
+    --popover: #2B1117;
+    --popover-foreground: #FAF6F0;
+
+    --primary: #C8A96B;
+    --primary-foreground: #2B1117;
+
+    --secondary: #3B1A22;
+    --secondary-foreground: #FAF6F0;
+
+    --muted: #3B1A22;
+    --muted-foreground: #D8CACA;
+
+    --accent: #3B1A22;
+    --accent-foreground: #FAF6F0;
+
+    --destructive: #C94B59;
+
+    --border: rgba(250, 246, 240, 0.12);
+    --input: rgba(250, 246, 240, 0.14);
+    --ring: rgba(200, 169, 107, 0.45);
+
+    --chart-1: #C8A96B;
+    --chart-2: #7A1020;
+    --chart-3: #E4CFA4;
+    --chart-4: #9C4B59;
+    --chart-5: #D8CACA;
+
+    --sidebar: #2B1117;
+    --sidebar-foreground: #FAF6F0;
+    --sidebar-primary: #C8A96B;
+    --sidebar-primary-foreground: #2B1117;
+    --sidebar-accent: #3B1A22;
+    --sidebar-accent-foreground: #FAF6F0;
+    --sidebar-border: rgba(250, 246, 240, 0.12);
+    --sidebar-ring: rgba(200, 169, 107, 0.45);
+}
+
+/*  GLOBAL BASE STYLES
+   */
+
+@layer base {
+    * {
+        @apply border-border outline-ring/50;
+    }
+
+    html {
+        @apply font-sans;
+        scroll-behavior: smooth;
+    }
+
+    body {
+        @apply bg-background text-foreground font-sans;
+
+        min-width: 320px;
+        margin: 0;
+
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+    }
+
+    button,
+    input,
+    textarea,
+    select {
+        font: inherit;
+    }
+
+    button {
+        cursor: pointer;
+    }
+}
