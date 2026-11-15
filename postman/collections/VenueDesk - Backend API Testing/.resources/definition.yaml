@@ -1,0 +1,13 @@
+$kind: collection
+variables:
+  - key: baseUrl
+    value: ""
+  - key: json_web_token_04pp
+    secret: true
+    disabled: false
+auth:
+  - id: bf9649e6-5b52-4ec8-9253-1d51ec89a036
+    type: bearer
+    name: Bearer Token
+    credentials:
+      token: "{{json_web_token_04pp}}"

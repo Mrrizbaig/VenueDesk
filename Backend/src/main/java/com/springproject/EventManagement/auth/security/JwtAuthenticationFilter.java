@@ -1,4 +1,8 @@
+
 package com.springproject.EventManagement.auth.security;
+
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -8,6 +12,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -20,6 +25,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final JwtService jwtService;
     private final CustomUserDetailsService userDetailsService;
 
+    // Constructor injection: Spring provides both required dependencies.
     public JwtAuthenticationFilter(
             JwtService jwtService,
             CustomUserDetailsService userDetailsService
@@ -35,55 +41,82 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             FilterChain filterChain
     ) throws ServletException, IOException {
 
-        // 1. Read the Authorization header
+        // 1. Read the Authorization header.
         String authHeader = request.getHeader("Authorization");
 
-        // 2. If there is no Bearer token, continue the request
+        // 2. Continue without authentication if no Bearer token is provided.
         if (authHeader == null || !authHeader.startsWith("Bearer ")) {
             filterChain.doFilter(request, response);
             return;
         }
 
-        // 3. Extract JWT
-        String jwt = authHeader.substring(7);
+        // 3. Extract the JWT from the Authorization header.
+        String jwt = authHeader.substring(7).trim();
 
-        // 4. Extract mobile number from JWT subject
-        String mobileNumber = jwtService.extractUsername(jwt);
-
-        // 5. Only authenticate if SecurityContext doesn't already contain
-        //    an authenticated user
-        if (mobileNumber != null &&
-                SecurityContextHolder.getContext().getAuthentication() == null) {
-
-            // 6. Load the user from MySQL
-            UserDetails userDetails =
-                    userDetailsService.loadUserByUsername(mobileNumber);
-
-            // 7. Validate JWT
-            if (jwtService.isTokenValid(jwt, userDetails)) {
-
-                // 8. Create Spring Security Authentication object
-                UsernamePasswordAuthenticationToken authentication =
-                        new UsernamePasswordAuthenticationToken(
-                                userDetails,
-                                null,
-                                userDetails.getAuthorities()
-                        );
-
-                // 9. Attach request details
-                authentication.setDetails(
-                        new WebAuthenticationDetailsSource()
-                                .buildDetails(request)
-                );
-
-                // 10. Store authentication in SecurityContext
-                SecurityContextHolder
-                        .getContext()
-                        .setAuthentication(authentication);
-            }
+        if (jwt.isEmpty()) {
+            SecurityContextHolder.clearContext();
+            filterChain.doFilter(request, response);
+            return;
         }
 
-        // 11. Continue the filter chain
+        // 4. Avoid authenticating a request that already has authentication.
+        if (SecurityContextHolder.getContext().getAuthentication() != null) {
+            filterChain.doFilter(request, response);
+            return;
+        }
+
+        try {
+            // 5. Parse the JWT and verify its signature.
+            // The returned Claims object contains the verified token information.
+            Claims claims = jwtService.extractAllClaims(jwt);
+
+            // 6. Extract the mobile number from the JWT subject.
+            String mobileNumber = claims.getSubject();
+
+            if (mobileNumber != null && !mobileNumber.isBlank()) {
+
+                // 7. Load the latest user information and authorities from MySQL.
+                UserDetails userDetails =
+                        userDetailsService.loadUserByUsername(mobileNumber);
+
+                // 8. Validate the verified claims against the loaded user.
+                if (jwtService.isTokenValid(claims, userDetails)) {
+
+                    // 9. Create Spring Security's Authentication object.
+                    UsernamePasswordAuthenticationToken authentication =
+                            new UsernamePasswordAuthenticationToken(
+                                    userDetails,
+                                    null,
+                                    userDetails.getAuthorities()
+                            );
+
+                    // 10. Attach request-specific information.
+                    authentication.setDetails(
+                            new WebAuthenticationDetailsSource()
+                                    .buildDetails(request)
+                    );
+
+                    // 11. Store authentication for the current request.
+                    SecurityContextHolder
+                            .getContext()
+                            .setAuthentication(authentication);
+                }
+            }
+
+        } catch (JwtException | IllegalArgumentException e) {
+
+            // Invalid, expired, malformed or tampered JWT.
+            // Continue without authenticating the request.
+            SecurityContextHolder.clearContext();
+
+        } catch (UsernameNotFoundException e) {
+
+            // The account associated with this token no longer exists.
+            SecurityContextHolder.clearContext();
+        }
+
+        // 12. Continue the filter chain.
+        // Spring Security will reject unauthenticated requests to protected endpoints.
         filterChain.doFilter(request, response);
     }
 }

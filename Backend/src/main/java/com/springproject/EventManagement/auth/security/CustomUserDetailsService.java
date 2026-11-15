@@ -36,3 +36,6 @@ public class CustomUserDetailsService implements UserDetailsService {
                 .build();
     }
 }
+ /*  Authentication.getName() returns the authenticated user's mobile number.
+        Authentication.getAuthorities() contains their role, such as ROLE_OWNER or ROLE_MANAGER.
+        The principal is Spring Security's UserDetails, not your application's User entity.   */

@@ -2,5 +2,7 @@ package com.springproject.EventManagement.User.entity;
 
 public enum Role {
     CUSTOMER,
-    OWNER
+    OWNER,
+    MANAGER,
+    ADMIN
 }

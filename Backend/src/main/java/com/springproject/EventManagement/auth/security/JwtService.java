@@ -1,6 +1,8 @@
+
 package com.springproject.EventManagement.auth.security;
 
 import com.springproject.EventManagement.User.entity.User;
+
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
@@ -20,22 +22,23 @@ public class JwtService {
     private final SecretKey secretKey;
     private final long expiration;
 
+    // Load the JWT signing secret and expiration duration from application.properties.
     public JwtService(
-            @Value("${jwt.secret}")
-            String secret,
-
-            @Value("${jwt.expiration}")
-            long expiration
+            @Value("${jwt.secret}") String secret,
+            @Value("${jwt.expiration}") long expiration
     ) {
         this.secretKey = Keys.hmacShaKeyFor(
                 secret.getBytes(StandardCharsets.UTF_8)
         );
 
+        // Expiration is configured in milliseconds.
         this.expiration = expiration;
     }
 
-
+    // --------------------------------------------------
     // TOKEN GENERATION
+    // --------------------------------------------------
+
     public String generateToken(User user) {
 
         Date now = new Date();
@@ -44,9 +47,9 @@ public class JwtService {
                 now.getTime() + expiration
         );
 
+        // Create a signed JWT containing the user's identity and role.
         return Jwts.builder()
                 .subject(user.getMobileNumber())
-
                 .claim("userId", user.getId())
                 .claim("role", user.getRole().name())
                 .issuedAt(now)
@@ -55,7 +58,25 @@ public class JwtService {
                 .compact();
     }
 
-    // TOKEN EXTRACTION
+    // --------------------------------------------------
+    // TOKEN PARSING AND SIGNATURE VERIFICATION
+    // --------------------------------------------------
+
+    public Claims extractAllClaims(String token) {
+
+        // Verify the signature and parse the JWT.
+        // JJWT also rejects expired tokens during this operation.
+        return Jwts.parser()
+                .verifyWith(secretKey)
+                .build()
+                .parseSignedClaims(token)
+                .getPayload();
+    }
+
+    // --------------------------------------------------
+    // CLAIM EXTRACTION
+    // --------------------------------------------------
+
     public String extractUsername(String token) {
 
         return extractClaim(
@@ -64,8 +85,7 @@ public class JwtService {
         );
     }
 
-
-    // GENERIC CLAIM EXTRACTION
+    // Generic method that extracts a requested claim.
     private <T> T extractClaim(
             String token,
             Function<Claims, T> claimsResolver
@@ -76,41 +96,23 @@ public class JwtService {
         return claimsResolver.apply(claims);
     }
 
-
-    // EXTRACT ALL CLAIMS
-    private Claims extractAllClaims(String token) {
-
-        return Jwts.parser()
-                .verifyWith(secretKey)
-                .build()
-                .parseSignedClaims(token)
-                .getPayload();
-    }
-
+    // --------------------------------------------------
     // TOKEN VALIDATION
+    // --------------------------------------------------
+
     public boolean isTokenValid(
-            String token,
+            Claims claims,
             UserDetails userDetails
     ) {
 
-        String username = extractUsername(token);
+        String username = claims.getSubject();
+        Date expiryDate = claims.getExpiration();
 
-        return username.equals(userDetails.getUsername())
-                && !isTokenExpired(token);
-    }
-
-    // EXPIRATION CHECK
-    private boolean isTokenExpired(String token) {
-
-        return extractExpiration(token)
-                .before(new Date());
-    }
-
-    private Date extractExpiration(String token) {
-
-        return extractClaim(
-                token,
-                Claims::getExpiration
-        );
+        // Confirm that the token belongs to the loaded user
+        // and that its expiration time is still in the future.
+        return username != null
+                && username.equals(userDetails.getUsername())
+                && expiryDate != null
+                && expiryDate.after(new Date());
     }
 }

@@ -1,3 +1,4 @@
+
 import { AxiosError } from "axios";
 import { motion, useReducedMotion } from "framer-motion";
 import {
@@ -17,28 +18,74 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 
+// ============================================================
+// FORM VALIDATION TYPES
+// ============================================================
+
+/*
+ * Stores validation errors for individual login fields.
+ *
+ * Both properties are optional because an error should only
+ * exist when the corresponding field fails validation.
+ */
 interface ValidationErrors {
     mobileNumber?: string;
     password?: string;
 }
 
+// ============================================================
+// LOGIN PAGE COMPONENT
+// ============================================================
+
 export default function LoginPage() {
+
+    // --------------------------------------------------------
+    // NAVIGATION AND ACCESSIBILITY
+    // --------------------------------------------------------
+
+    // Provides programmatic navigation after successful login.
     const navigate = useNavigate();
+
+    // Detects whether the user prefers reduced motion.
+    // Animations are adjusted accordingly for accessibility.
     const shouldReduceMotion = useReducedMotion();
 
+    // --------------------------------------------------------
+    // FORM STATE
+    // --------------------------------------------------------
+
+    // Stores the mobile number entered by the user.
     const [mobileNumber, setMobileNumber] = useState("");
+
+    // Stores the password entered by the user.
     const [password, setPassword] = useState("");
 
+    // Controls whether the password is displayed as plain text.
     const [showPassword, setShowPassword] = useState(false);
 
+    // Stores client-side validation errors for form fields.
     const [errors, setErrors] = useState<ValidationErrors>({});
+
+    // Stores errors returned by the backend or network.
     const [serverError, setServerError] = useState("");
+
+    // Prevents repeated submissions while login is processing.
     const [isLoading, setIsLoading] = useState(false);
 
     // ============================================================
-    // VALIDATION
+    // FORM VALIDATION
     // ============================================================
 
+    /*
+     * Validates the Indian mobile number.
+     *
+     * Rules:
+     * - Must contain exactly 10 digits.
+     * - Must begin with a digit between 6 and 9.
+     *
+     * Returns an error message if invalid.
+     * Returns undefined when validation succeeds.
+     */
     const validateMobileNumber = (): string | undefined => {
         if (!/^[6-9]\d{9}$/.test(mobileNumber)) {
             return "Please enter a valid mobile number.";
@@ -47,6 +94,12 @@ export default function LoginPage() {
         return undefined;
     };
 
+    /*
+     * Validates the password field.
+     *
+     * The backend remains responsible for verifying whether
+     * the supplied password matches the stored credentials.
+     */
     const validatePassword = (): string | undefined => {
         if (!password) {
             return "Password is required.";
@@ -55,6 +108,14 @@ export default function LoginPage() {
         return undefined;
     };
 
+    /*
+     * Runs validation for all login fields.
+     *
+     * Instead of stopping at the first error, this function
+     * collects all validation errors and updates the form.
+     *
+     * Returns true only when every field is valid.
+     */
     const validateForm = (): boolean => {
         const newErrors: ValidationErrors = {};
 
@@ -69,39 +130,71 @@ export default function LoginPage() {
             newErrors.password = passwordError;
         }
 
+        // Update the form with all detected validation errors.
         setErrors(newErrors);
 
+        // An empty error object means the form is valid.
         return Object.keys(newErrors).length === 0;
     };
 
     // ============================================================
-    // SUBMIT
+    // FORM SUBMISSION AND AUTHENTICATION
     // ============================================================
 
+    /*
+     * Handles login form submission.
+     *
+     * Workflow:
+     * 1. Prevent the browser's default form submission.
+     * 2. Validate the entered credentials.
+     * 3. Send credentials to the backend.
+     * 4. Store the authentication response and JWT.
+     * 5. Redirect according to the authenticated user's role.
+     * 6. Handle backend and network errors.
+     */
     const handleSubmit = async (
         event: FormEvent<HTMLFormElement>
     ) => {
+
+        // Prevent a full browser page reload on form submission.
         event.preventDefault();
 
+        // Clear any previous backend error before retrying.
         setServerError("");
 
+        // Stop submission if any field fails client-side validation.
         if (!validateForm()) {
             return;
         }
 
         try {
+
+            // Display the loading state while waiting for the API.
             setIsLoading(true);
 
+            // Send the credentials to the Spring Boot login endpoint.
             const response = await loginUser({
                 mobileNumber,
                 password,
             });
 
             /*
-             * Store the authentication response.
+             * ----------------------------------------------------
+             * STORE AUTHENTICATION RESPONSE
+             * ----------------------------------------------------
              *
-             * The JWT will later be used by Axios when making
-             * protected requests to the Spring Boot backend.
+             * Store the complete authentication response in
+             * localStorage using the existing "auth" key.
+             *
+             * This includes:
+             * - JWT token
+             * - User ID
+             * - Full name
+             * - Mobile number
+             * - User role
+             *
+             * The shared Axios interceptor can subsequently
+             * retrieve the JWT for protected API requests.
              */
             localStorage.setItem(
                 "auth",
@@ -109,60 +202,126 @@ export default function LoginPage() {
             );
 
             /*
-             * Login successful.
+             * ----------------------------------------------------
+             * ROLE-BASED REDIRECTION
+             * ----------------------------------------------------
              *
-             * The actual booking/dashboard functionality is
-             * still under development.
+             * OWNER and MANAGER are internal application users.
+             * Both use the same management dashboard.
+             *
+             * CUSTOMER and ADMIN currently retain the existing
+             * under-development destination because their
+             * respective application flows are not implemented.
+             *
+             * Important:
+             * This navigation is only a frontend decision.
+             * Actual access permissions must be enforced by
+             * Spring Security on the backend.
              */
-            navigate("/under-development");
+            switch (response.role) {
+
+                case "OWNER":
+                case "MANAGER":
+
+                    // Redirect internal users to the management dashboard.
+                    navigate("/dashboard");
+                    break;
+
+                case "CUSTOMER":
+                case "ADMIN":
+
+                    // These application flows are not implemented yet.
+                    navigate("/under-development");
+                    break;
+
+                default:
+
+                    // Defensive fallback for an unexpected role.
+                    navigate("/under-development");
+                    break;
+            }
 
         } catch (error) {
+
+            // Log the technical error for development and debugging.
             console.error("Login failed:", error);
 
+            /*
+             * Check whether the error originated from an Axios
+             * HTTP request so that we can inspect the response.
+             */
             if (error instanceof AxiosError) {
+
                 const status = error.response?.status;
                 const responseData = error.response?.data;
 
+                /*
+                 * HTTP 401: Authentication failed.
+                 * HTTP 403: Access was denied by the backend.
+                 *
+                 * Use a generic message instead of exposing
+                 * authentication details to the user.
+                 */
                 if (status === 401 || status === 403) {
+
                     setServerError(
                         "Invalid mobile number or password."
                     );
+
                 } else if (
                     responseData &&
                     typeof responseData.message === "string"
                 ) {
+
+                    // Display a meaningful message returned by the backend.
                     setServerError(responseData.message);
+
                 } else if (
                     typeof responseData === "string"
                 ) {
+
+                    // Handle APIs that return a plain-text error response.
                     setServerError(responseData);
+
                 } else {
+
+                    // Fallback for unexpected HTTP error responses.
                     setServerError(
                         "Login failed. Please try again."
                     );
                 }
+
             } else {
+
+                // Handle unexpected errors outside Axios.
                 setServerError(
                     "Something went wrong. Please try again."
                 );
             }
+
         } finally {
+
+            // Always reset the loading state after the request finishes.
             setIsLoading(false);
         }
     };
 
     // ============================================================
-    // BLUR HANDLERS
+    // FIELD BLUR HANDLERS
     // ============================================================
 
+    /*
+     * Runs when the user leaves the mobile number field.
+     *
+     * Validates the entered number without displaying an error
+     * when the field is still empty and untouched.
+     */
     const handleMobileBlur = () => {
-        /*
-         * Do not show an error when the user simply leaves
-         * an untouched/empty field.
-         *
-         * Submit will still catch the empty field.
-         */
+
+        // Avoid showing an error just because the user left
+        // an empty field before entering any information.
         if (!mobileNumber) {
+
             setErrors((previous) => ({
                 ...previous,
                 mobileNumber: undefined,
@@ -171,22 +330,26 @@ export default function LoginPage() {
             return;
         }
 
+        // Validate the entered mobile number.
         const error = validateMobileNumber();
 
+        // Update only the mobile number error.
         setErrors((previous) => ({
             ...previous,
             mobileNumber: error,
         }));
     };
 
+    /*
+     * Runs when the user leaves the password field.
+     *
+     * Avoids displaying an error when the user temporarily
+     * leaves an empty password field.
+     */
     const handlePasswordBlur = () => {
-        /*
-         * Do not show an error merely because the user
-         * temporarily left the password field empty.
-         *
-         * Submit will catch an empty password.
-         */
+
         if (!password) {
+
             setErrors((previous) => ({
                 ...previous,
                 password: undefined,
@@ -195,8 +358,10 @@ export default function LoginPage() {
             return;
         }
 
+        // Validate the entered password.
         const error = validatePassword();
 
+        // Update only the password error.
         setErrors((previous) => ({
             ...previous,
             password: error,
@@ -204,18 +369,33 @@ export default function LoginPage() {
     };
 
     // ============================================================
-    // CHANGE HANDLERS
+    // FIELD CHANGE HANDLERS
     // ============================================================
 
+    /*
+     * Handles changes to the mobile number input.
+     *
+     * Additional processing:
+     * - Removes all non-numeric characters.
+     * - Restricts the input to 10 digits.
+     * - Clears the previous server error.
+     * - Clears the field's validation error while editing.
+     */
     const handleMobileChange = (value: string) => {
+
+        // Keep only digits and restrict the value to 10 characters.
         const digitsOnly = value
             .replace(/\D/g, "")
             .slice(0, 10);
 
         setMobileNumber(digitsOnly);
+
+        // Remove stale backend errors when the user edits the form.
         setServerError("");
 
+        // Clear the mobile validation error once the user starts correcting it.
         if (errors.mobileNumber) {
+
             setErrors((previous) => ({
                 ...previous,
                 mobileNumber: undefined,
@@ -223,11 +403,22 @@ export default function LoginPage() {
         }
     };
 
+    /*
+     * Handles changes to the password input.
+     *
+     * Updates the password, clears previous server errors
+     * and removes the password validation error while editing.
+     */
     const handlePasswordChange = (value: string) => {
+
         setPassword(value);
+
+        // Remove stale backend errors when the user edits the form.
         setServerError("");
 
+        // Clear the password validation error while the user is typing.
         if (errors.password) {
+
             setErrors((previous) => ({
                 ...previous,
                 password: undefined,
@@ -235,12 +426,20 @@ export default function LoginPage() {
         }
     };
 
+    // ============================================================
+    // LOGIN PAGE UI
+    // ============================================================
+
     return (
         <PageTransition>
             <main className="relative min-h-svh overflow-hidden bg-ivory">
 
                 {/* =====================================================
-                    BACKGROUND
+                    BACKGROUND DECORATIONS
+
+                    Decorative elements positioned behind the login
+                    content. aria-hidden prevents screen readers from
+                    treating them as meaningful content.
                     ===================================================== */}
 
                 <div
@@ -275,6 +474,9 @@ export default function LoginPage() {
 
                 {/* =====================================================
                     HEADER
+
+                    Displays the application logo.
+                    Clicking the logo returns the user to the homepage.
                     ===================================================== */}
 
                 <header
@@ -305,6 +507,10 @@ export default function LoginPage() {
 
                 {/* =====================================================
                     LOGIN CONTENT
+
+                    Centers the login card within the available
+                    viewport space while maintaining responsive
+                    spacing across mobile and desktop screens.
                     ===================================================== */}
 
                 <section
@@ -323,6 +529,11 @@ export default function LoginPage() {
                         sm:pt-8
                     "
                 >
+                    {/*
+                     * Entrance animation for the login content.
+                     * useReducedMotion ensures the animation respects
+                     * the user's operating-system accessibility setting.
+                     */}
                     <motion.div
                         initial={{
                             opacity: 0,
@@ -340,7 +551,10 @@ export default function LoginPage() {
                     >
 
                         {/* =================================================
-                            HEADING
+                            PAGE HEADING
+
+                            Displays the introductory text and the
+                            primary heading above the login form.
                             ================================================= */}
 
                         <div className="mb-7 text-center sm:mb-8">
@@ -391,6 +605,9 @@ export default function LoginPage() {
 
                         {/* =================================================
                             LOGIN CARD
+
+                            Contains the login form, validation messages,
+                            submit button and signup navigation link.
                             ================================================= */}
 
                         <Card
@@ -408,6 +625,11 @@ export default function LoginPage() {
                             "
                         >
 
+                            {/*
+                             * noValidate disables the browser's default
+                             * form validation because custom validation
+                             * is already handled by our React functions.
+                             */}
                             <form
                                 onSubmit={handleSubmit}
                                 noValidate
@@ -415,7 +637,11 @@ export default function LoginPage() {
                             >
 
                                 {/* =================================================
-                                    MOBILE NUMBER
+                                    MOBILE NUMBER FIELD
+
+                                    Accepts a 10-digit Indian mobile number.
+                                    Validation feedback is displayed below
+                                    the input when the value is invalid.
                                     ================================================= */}
 
                                 <div className="space-y-2">
@@ -434,6 +660,7 @@ export default function LoginPage() {
 
                                     <div className="relative">
 
+                                        {/* Decorative mobile icon inside the input. */}
                                         <Smartphone
                                             aria-hidden="true"
                                             size={19}
@@ -486,6 +713,7 @@ export default function LoginPage() {
 
                                     </div>
 
+                                    {/* Display the mobile number validation error when present. */}
                                     {errors.mobileNumber && (
                                         <p className="text-sm text-red-600">
                                             {errors.mobileNumber}
@@ -495,7 +723,11 @@ export default function LoginPage() {
                                 </div>
 
                                 {/* =================================================
-                                    PASSWORD
+                                    PASSWORD FIELD
+
+                                    Provides password input with a visibility
+                                    toggle so users can reveal or hide their
+                                    password while typing.
                                     ================================================= */}
 
                                 <div className="space-y-2">
@@ -514,6 +746,7 @@ export default function LoginPage() {
 
                                     <div className="relative">
 
+                                        {/* Decorative lock icon inside the input. */}
                                         <LockKeyhole
                                             aria-hidden="true"
                                             size={18}
@@ -567,6 +800,11 @@ export default function LoginPage() {
                                             `}
                                         />
 
+                                        {/*
+                                         * Password visibility control.
+                                         * Clicking this button switches the
+                                         * input between password and text types.
+                                         */}
                                         <button
                                             type="button"
                                             onClick={() =>
@@ -606,6 +844,7 @@ export default function LoginPage() {
 
                                     </div>
 
+                                    {/* Display the password validation error when present. */}
                                     {errors.password && (
                                         <p className="text-sm text-red-600">
                                             {errors.password}
@@ -615,11 +854,15 @@ export default function LoginPage() {
                                 </div>
 
                                 {/* =================================================
-                                    SERVER ERROR
+                                    SERVER ERROR MESSAGE
+
+                                    Displays authentication or network errors
+                                    returned during login submission.
                                     ================================================= */}
 
                                 {serverError && (
                                     <div
+                                        role="alert"
                                         className="
                                             rounded-xl
                                             border
@@ -638,6 +881,11 @@ export default function LoginPage() {
 
                                 {/* =================================================
                                     LOGIN BUTTON
+
+                                    Submits the login form.
+                                    Disabled while the authentication request
+                                    is being processed to prevent duplicate
+                                    submissions.
                                     ================================================= */}
 
                                 <Button
@@ -665,10 +913,12 @@ export default function LoginPage() {
                                         sm:text-lg
                                     "
                                 >
+                                    {/* Change button text while login is processing. */}
                                     {isLoading
                                         ? "Logging in..."
                                         : "Login"}
 
+                                    {/* Display the arrow only when the button is idle. */}
                                     {!isLoading && (
                                         <ArrowRight
                                             size={18}
@@ -685,6 +935,9 @@ export default function LoginPage() {
 
                             {/* =================================================
                                 SIGNUP LINK
+
+                                Redirects users who do not have an account
+                                to the existing signup page.
                                 ================================================= */}
 
                             <div
@@ -725,6 +978,9 @@ export default function LoginPage() {
 
                         {/* =================================================
                             FOOTER
+
+                            Displays the convention hall branding
+                            beneath the login card.
                             ================================================= */}
 
                         <p
