@@ -8,8 +8,8 @@ import jakarta.persistence.*;
 
 import java.time.LocalDateTime;
 
-
-// Individual dates and time slots will be stored in BookingSession, not directly in this entity.
+// Individual dates and time slots are stored in BookingSession,
+// because a single booking can contain multiple sessions.
 @Entity
 @Table(
         name = "bookings",
@@ -70,6 +70,18 @@ public class Booking {
     // Only relevant while a booking is ON_HOLD.
     @Column(name = "hold_expires_at")
     private LocalDateTime holdExpiresAt;
+
+    /*
+     * Records when the entire booking is marked COMPLETED.
+     *
+     * This is intentionally nullable because active, confirmed,
+     * on-hold and other non-completed bookings have no completion time.
+     *
+     * It will be populated by the booking lifecycle service,
+     * not automatically when an individual session ends.
+     */
+    @Column(name = "completed_at")
+    private LocalDateTime completedAt;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
@@ -162,6 +174,14 @@ public class Booking {
 
     public void setHoldExpiresAt(LocalDateTime holdExpiresAt) {
         this.holdExpiresAt = holdExpiresAt;
+    }
+
+    public LocalDateTime getCompletedAt() {
+        return completedAt;
+    }
+
+    public void setCompletedAt(LocalDateTime completedAt) {
+        this.completedAt = completedAt;
     }
 
     public LocalDateTime getCreatedAt() {

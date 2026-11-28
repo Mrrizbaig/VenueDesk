@@ -19,6 +19,7 @@ public class VenueSpaceController {
 
     // Constructor injection of the venue-space business service.
     public VenueSpaceController(VenueSpaceService venueSpaceService) {
+
         this.venueSpaceService = venueSpaceService;
     }
 

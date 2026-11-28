@@ -1,4 +1,3 @@
-
 package com.springproject.EventManagement.Booking.service;
 
 import com.springproject.EventManagement.Booking.dto.*;
@@ -13,6 +12,11 @@ import com.springproject.EventManagement.Venue.entity.Venue;
 import com.springproject.EventManagement.Venue.entity.VenueSpace;
 import com.springproject.EventManagement.Venue.repository.VenueRepository;
 import com.springproject.EventManagement.Venue.repository.VenueSpaceRepository;
+import com.springproject.EventManagement.Venue.repository.OwnerVenueAccessRepository;
+
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -23,10 +27,14 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Isolation;
 
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.util.*;
 
 @Service
 public class BookingService {
+
+    private static final int DEFAULT_PAGE_SIZE = 10;
+    private static final int MAX_PAGE_SIZE = 50;
 
     private final BookingRepository bookingRepository;
     private final BookingSessionRepository bookingSessionRepository;
@@ -35,6 +43,7 @@ public class BookingService {
     private final VenueRepository venueRepository;
     private final VenueSpaceRepository venueSpaceRepository;
     private final UserRepository userRepository;
+    private final OwnerVenueAccessRepository ownerVenueAccessRepository;
 
     public BookingService(
             BookingRepository bookingRepository,
@@ -43,7 +52,8 @@ public class BookingService {
             CustomerRepository customerRepository,
             VenueRepository venueRepository,
             VenueSpaceRepository venueSpaceRepository,
-            UserRepository userRepository
+            UserRepository userRepository,
+            OwnerVenueAccessRepository ownerVenueAccessRepository
     ) {
         this.bookingRepository = bookingRepository;
         this.bookingSessionRepository = bookingSessionRepository;
@@ -52,11 +62,12 @@ public class BookingService {
         this.venueRepository = venueRepository;
         this.venueSpaceRepository = venueSpaceRepository;
         this.userRepository = userRepository;
+        this.ownerVenueAccessRepository = ownerVenueAccessRepository;
     }
 
     // READ_COMMITTED ensures each conflict query sees the latest committed data.
     // Space locks remain held until this transaction commits or rolls back.
-    @Transactional(isolation = Isolation.READ_COMMITTED) //Each conflict query sees the latest committed data
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public BookingResponse createBooking(BookingRequest request) {
 
         // 1. Validate the incoming request.
@@ -298,7 +309,6 @@ public class BookingService {
             }
         }
 
-
         // Create a new customer only after all booking and availability
         // validations have succeeded.
         if (hasNewCustomer) {
@@ -325,7 +335,6 @@ public class BookingService {
 
             customer = customerRepository.save(newCustomer);
         }
-
 
         // 10. Create the main booking.
         Booking booking = new Booking();
@@ -400,6 +409,266 @@ public class BookingService {
         return convertToResponse(savedBooking, sessionResponses);
     }
 
+    /*
+     * Retrieves all bookings belonging to a venue that the authenticated
+     * owner is authorized to access.
+     *
+     * The repository performs filtering and pagination in the database.
+     * We do not load every booking and paginate in application memory.
+     */
+    @Transactional(readOnly = true)
+    public BookingPageResponse getAllBookings(
+            Long venueId,
+            BookingStatus status,
+            String search,
+            LocalDateTime sessionStart,
+            LocalDateTime sessionEnd,
+            int page,
+            int size
+    ) {
+
+        // Validate the requested venue and pagination parameters.
+        if (venueId == null || venueId <= 0) {
+            throw new IllegalArgumentException("A valid venue ID is required.");
+        }
+
+        if (page < 0) {
+            throw new IllegalArgumentException("Page number cannot be negative.");
+        }
+
+        if (size <= 0 || size > MAX_PAGE_SIZE) {
+            throw new IllegalArgumentException(
+                    "Page size must be between 1 and " + MAX_PAGE_SIZE + "."
+            );
+        }
+
+        // A date range must contain both boundaries.
+        // The upper boundary is exclusive.
+        if ((sessionStart == null) != (sessionEnd == null)) {
+            throw new IllegalArgumentException(
+                    "Both session date range boundaries must be provided."
+            );
+        }
+
+        if (sessionStart != null && !sessionStart.isBefore(sessionEnd)) {
+            throw new IllegalArgumentException(
+                    "Session range start must be earlier than its end."
+            );
+        }
+
+        // Resolve the authenticated user from the JWT principal.
+        User authenticatedUser = getAuthenticatedUser();
+
+        // This endpoint currently uses the OWNER-to-venue assignment model.
+        if (authenticatedUser.getRole() != Role.OWNER) {
+            throw new IllegalArgumentException(
+                    "Only owners can access the venue booking list."
+            );
+        }
+
+        // Never trust the venue ID supplied by the client on its own.
+        // The authenticated owner must have an explicit assignment.
+        boolean hasVenueAccess =
+                ownerVenueAccessRepository.existsByOwnerIdAndVenueId(
+                        authenticatedUser.getId(),
+                        venueId
+                );
+
+        if (!hasVenueAccess) {
+            throw new IllegalArgumentException(
+                    "You do not have access to this venue."
+            );
+        }
+
+        // Normalize search input so blank strings do not become filters.
+        String normalizedSearch =
+                search == null || search.isBlank()
+                        ? null
+                        : search.trim();
+
+        // PageRequest is zero-based. An unsorted Pageable is used because
+        // the repository query already defines newest bookings first.
+        Pageable pageable = PageRequest.of(page, size);
+
+        // Filtering and pagination happen in the database.
+        Page<Booking> bookingPage = bookingRepository.searchBookings(
+                venueId,
+                status,
+                normalizedSearch,
+                sessionStart,
+                sessionEnd,
+                pageable
+        );
+
+        // Convert only the current page into response DTOs.
+        List<BookingResponse> bookingResponses =
+                bookingPage.getContent()
+                        .stream()
+                        .map(this::convertBookingWithSessions)
+                        .toList();
+
+        // Return pagination metadata alongside the current page content.
+        return new BookingPageResponse(
+                bookingResponses,
+                bookingPage.getNumber(),
+                bookingPage.getSize(),
+                bookingPage.getTotalElements(),
+                bookingPage.getTotalPages(),
+                bookingPage.isLast()
+        );
+    }
+
+    /*
+     * Builds the owner dashboard for one assigned venue.
+     *
+     * Upcoming bookings are sourced from active future sessions and then
+     * deduplicated by booking ID. Since findUpcomingEvents sorts sessions
+     * chronologically, the first occurrence of each booking represents its
+     * earliest upcoming session and determines its dashboard position.
+     *
+     * On-hold bookings are ordered by creation time so the oldest request
+     * receives priority. Completed bookings are counted using completedAt,
+     * bounded to the current calendar month.
+     */
+    @Transactional(readOnly = true)
+    public DashboardResponse getDashboard(Long venueId) {
+
+        if (venueId == null || venueId <= 0) {
+            throw new IllegalArgumentException("A valid venue ID is required.");
+        }
+
+        // Resolve the owner from the authenticated JWT principal.
+        User authenticatedUser = getAuthenticatedUser();
+
+        if (authenticatedUser.getRole() != Role.OWNER) {
+            throw new IllegalArgumentException(
+                    "Only owners can access the venue dashboard."
+            );
+        }
+
+        // The client-supplied venue ID is accepted only when this owner
+        // has an explicit assignment to that venue.
+        boolean hasVenueAccess =
+                ownerVenueAccessRepository.existsByOwnerIdAndVenueId(
+                        authenticatedUser.getId(),
+                        venueId
+                );
+
+        if (!hasVenueAccess) {
+            throw new IllegalArgumentException(
+                    "You do not have access to this venue."
+            );
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+
+        // The repository returns sessions in ascending start-time order.
+        // LinkedHashMap preserves that order while ensuring each booking
+        // appears only once, even when it has multiple future sessions.
+        List<BookingSession> upcomingSessions =
+                bookingSessionRepository.findUpcomingEvents(
+                        venueId,
+                        BookingSessionStatus.ACTIVE,
+                        BookingStatus.CONFIRMED,
+                        now
+                );
+
+        Map<Long, Booking> uniqueUpcomingBookings = new LinkedHashMap<>();
+
+        for (BookingSession session : upcomingSessions) {
+            Booking booking = session.getBooking();
+            uniqueUpcomingBookings.putIfAbsent(booking.getId(), booking);
+        }
+
+        List<BookingResponse> upcomingBookingResponses =
+                uniqueUpcomingBookings.values()
+                        .stream()
+                        .map(this::convertBookingWithSessions)
+                        .toList();
+
+        // Oldest ON_HOLD request first, preserving the agreed priority rule.
+        List<Booking> onHoldBookings =
+                bookingRepository.findByVenueIdAndStatusOrderByCreatedAtAsc(
+                        venueId,
+                        BookingStatus.ON_HOLD
+                );
+
+        List<BookingResponse> onHoldBookingResponses =
+                onHoldBookings.stream()
+                        .map(this::convertBookingWithSessions)
+                        .toList();
+
+        // Use one captured timestamp to derive consistent month boundaries.
+        YearMonth currentMonth = YearMonth.from(now);
+        LocalDateTime monthStart =
+                currentMonth.atDay(1).atStartOfDay();
+        LocalDateTime nextMonthStart =
+                currentMonth.plusMonths(1).atDay(1).atStartOfDay();
+
+        long completedThisMonthCount =
+                bookingRepository
+                        .countByVenueIdAndStatusAndCompletedAtGreaterThanEqualAndCompletedAtLessThan(
+                                venueId,
+                                BookingStatus.COMPLETED,
+                                monthStart,
+                                nextMonthStart
+                        );
+
+        return new DashboardResponse(
+                upcomingBookingResponses,
+                onHoldBookingResponses,
+                completedThisMonthCount
+        );
+    }
+
+    /*
+     * Loads the sessions and allocations for one booking and converts
+     * the complete entity graph into the existing response structure.
+     *
+     * This runs inside the read-only service transaction so lazy-loaded
+     * relationships remain accessible during conversion.
+     */
+    private BookingResponse convertBookingWithSessions(Booking booking) {
+
+        List<BookingSession> sessions =
+                bookingSessionRepository.findByBookingId(booking.getId());
+
+        List<BookingSessionResponse> sessionResponses =
+                sessions.stream()
+                        .map(this::convertSessionWithAllocations)
+                        .toList();
+
+        return convertToResponse(booking, sessionResponses);
+    }
+
+    // Convert one session and all its venue-space allocations.
+    private BookingSessionResponse convertSessionWithAllocations(
+            BookingSession session
+    ) {
+
+        List<SessionAllocation> allocations =
+                sessionAllocationRepository.findBySessionId(session.getId());
+
+        List<SessionAllocationResponse> allocationResponses =
+                allocations.stream()
+                        .map(allocation ->
+                                new SessionAllocationResponse(
+                                        allocation.getId(),
+                                        allocation.getVenueSpace().getId(),
+                                        allocation.getVenueSpace().getName()
+                                )
+                        )
+                        .toList();
+
+        return new BookingSessionResponse(
+                session.getId(),
+                session.getStartAt(),
+                session.getEndAt(),
+                session.getStatus(),
+                allocationResponses
+        );
+    }
+
     // Prevent overlapping sessions within the same booking request
     // when they attempt to reserve the same venue space.
     private void validateNoInternalSessionConflicts(
@@ -451,7 +720,7 @@ public class BookingService {
                 authentication instanceof AnonymousAuthenticationToken) {
 
             throw new IllegalArgumentException(
-                    "Authentication is required to create a booking."
+                    "Authentication is required."
             );
         }
 
@@ -521,11 +790,17 @@ public class BookingService {
         );
     }
 }
-/* 1. Manager A locks the requested space.
-2. Manager B waits for the same space lock.
-3. Manager A checks availability, saves, and commits.
-4. Manager B acquires the lock.
-5. Manager B's READ_COMMITTED conflict query sees A's committed booking and rejects the overlapping request.
-This protection works only if every operation that changes allocations follows the same locking protocol.
-We must preserve that when implementing booking edits and rescheduling.
+
+/*
+ * Concurrency reminder:
+ *
+ * 1. Manager A locks the requested space.
+ * 2. Manager B waits for the same space lock.
+ * 3. Manager A checks availability, saves, and commits.
+ * 4. Manager B acquires the lock.
+ * 5. Manager B's READ_COMMITTED conflict query sees A's committed booking
+ *    and rejects the overlapping request.
+ *
+ * Every operation that changes allocations must follow the same
+ * locking protocol. Do not bypass it during edits or rescheduling.
  */

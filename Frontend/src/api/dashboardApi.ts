@@ -5,8 +5,8 @@
  * ============================================================
  *
  * This file contains:
- * 1. TypeScript interfaces for dashboard responses.
- * 2. Functions to communicate with dashboard endpoints.
+ * 1. TypeScript interfaces matching backend response DTOs.
+ * 2. Functions for communicating with dashboard endpoints.
  *
  * All requests use the shared Axios instance, which
  * automatically attaches the authenticated user's JWT.
@@ -31,13 +31,141 @@ export type BookingStatus =
     | "COMPLETED";
 
 // ============================================================
-// SCHEDULE ITEM RESPONSE
+// SESSION ALLOCATION RESPONSE
 // ============================================================
 
 /*
- * Represents one individual session displayed in
- * the Today's Schedule section.
+ * Matches the backend SessionAllocationResponse DTO.
+ *
+ * Represents one venue space allocated to a booking session.
  */
+export interface SessionAllocationResponse {
+    id: number;
+    venueSpaceId: number;
+    venueSpaceName: string;
+}
+
+// ============================================================
+// BOOKING SESSION RESPONSE
+// ============================================================
+
+/*
+ * Matches the backend BookingSessionResponse DTO.
+ *
+ * A booking can contain multiple sessions, and each session
+ * can contain multiple venue-space allocations.
+ */
+export interface BookingSessionResponse {
+    id: number;
+    startAt: string;
+    endAt: string;
+    status: string;
+    allocations: SessionAllocationResponse[];
+}
+
+// ============================================================
+// BOOKING RESPONSE
+// ============================================================
+
+/*
+ * Matches the backend BookingResponse DTO exactly.
+ *
+ * This interface is shared by the dashboard sections and
+ * can also be reused by future booking-related API functions.
+ */
+export interface BookingResponse {
+    id: number;
+    bookingReference: string;
+
+    customerId: number;
+    customerName: string;
+    customerMobile: string;
+
+    venueId: number;
+    venueName: string;
+
+    createdByName: string;
+
+    eventType: string;
+    eventName: string | null;
+    eventDetails: string | null;
+    expectedGuestCount: number;
+
+    status: BookingStatus;
+    holdExpiresAt: string | null;
+
+    createdAt: string;
+    updatedAt: string;
+
+    sessions: BookingSessionResponse[];
+}
+
+// ============================================================
+// NEW DASHBOARD RESPONSE
+// ============================================================
+
+/*
+ * Matches the backend DashboardResponse DTO.
+ *
+ * GET /api/bookings/dashboard
+ *
+ * The dashboard contains:
+ * 1. Upcoming confirmed bookings.
+ * 2. On-hold bookings.
+ * 3. Completed booking count for the current month.
+ */
+export interface BookingDashboardResponse {
+    upcomingConfirmedBookings: BookingResponse[];
+    onHoldBookings: BookingResponse[];
+    completedThisMonthCount: number;
+}
+
+// ============================================================
+// GET BOOKING DASHBOARD
+// ============================================================
+
+/*
+ * Retrieves the new dashboard data for the selected venue.
+ *
+ * API Endpoint:
+ * GET /api/bookings/dashboard?venueId={venueId}
+ *
+ * Parameters:
+ * venueId - ID of the currently selected venue.
+ *
+ * Returns:
+ * BookingDashboardResponse containing upcoming bookings,
+ * on-hold bookings and the monthly completed count.
+ */
+export async function getBookingDashboard(
+    venueId: number
+): Promise<BookingDashboardResponse> {
+
+    const response = await api.get<BookingDashboardResponse>(
+        "/api/bookings/dashboard",
+        {
+            params: {
+                venueId,
+            },
+        }
+    );
+
+    return response.data;
+}
+
+
+// ============================================================
+// LEGACY DASHBOARD TYPES
+// ============================================================
+
+/*
+ * These interfaces are temporarily retained because the
+ * existing DashboardPage.tsx still uses the old dashboard API.
+ *
+ * They will be removed when DashboardPage is migrated to
+ * BookingDashboardResponse.
+ */
+
 export interface ScheduleItemResponse {
     bookingId: number;
     bookingReference: string;
@@ -49,14 +177,6 @@ export interface ScheduleItemResponse {
     bookingStatus: BookingStatus;
 }
 
-// ============================================================
-// DASHBOARD ACTIVITY RESPONSE
-// ============================================================
-
-/*
- * Represents a recently created booking displayed
- * in the Recent Activity section.
- */
 export interface DashboardActivityResponse {
     bookingId: number;
     bookingReference: string;
@@ -67,14 +187,6 @@ export interface DashboardActivityResponse {
     createdAt: string;
 }
 
-// ============================================================
-// DASHBOARD OVERVIEW RESPONSE
-// ============================================================
-
-/*
- * Represents the complete dashboard overview returned
- * by the Spring Boot backend.
- */
 export interface DashboardResponse {
     totalBookings: number;
     confirmedBookings: number;
@@ -86,21 +198,12 @@ export interface DashboardResponse {
 }
 
 // ============================================================
-// GET DASHBOARD OVERVIEW
+// LEGACY DASHBOARD API
 // ============================================================
 
 /*
- * Retrieves dashboard information for the selected venue.
- *
- * API Endpoint:
- * GET /api/dashboard/venues/{venueId}/overview
- *
- * Parameters:
- * venueId - ID of the currently selected venue.
- *
- * Returns:
- * DashboardResponse containing summary metrics,
- * today's schedule and recent booking activity.
+ * Retained temporarily for the existing DashboardPage.
+ * The new dashboard integration will replace its usage.
  */
 export async function getDashboardOverview(
     venueId: number
