@@ -10,6 +10,7 @@ import DashboardLayout from "@/layouts/DashboardLayout";
 import DashboardPage from "@/pages/DashboardPage";
 import AllBookingsPage from "@/pages/AllBookingsPage";
 import ManualBookingPage from "@/pages/ManualBookingPage";
+import CalendarPage from "@/pages/CalendarPage";
 
 function App() {
     return (
@@ -33,6 +34,12 @@ function App() {
                 <Route
                     path="bookings/new"
                     element={<ManualBookingPage />}
+                />
+
+                {/* Monthly venue calendar */}
+                <Route
+                    path="calendar"
+                    element={<CalendarPage />}
                 />
             </Route>
 

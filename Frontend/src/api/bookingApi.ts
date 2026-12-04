@@ -37,8 +37,6 @@ export interface BookingSearchParams {
 /**
  * Customer details supplied when creating a new customer
  * as part of a booking.
- *
- * This matches the backend CustomerRequest DTO.
  */
 export interface CustomerRequest {
     fullName: string;
@@ -48,14 +46,15 @@ export interface CustomerRequest {
 }
 
 /**
- * One event session within a booking.
+ * One session within a booking.
  *
- * startAt and endAt must be ISO LocalDateTime strings.
- * venueSpaceIds identifies the spaces allocated to this session.
+ * The backend derives startAt and endAt from the selected
+ * timing preset and session date. The frontend must not send
+ * manually entered date-time values.
  */
 export interface BookingSessionRequest {
-    startAt: string;
-    endAt: string;
+    timingPresetId: number;
+    sessionDate: string;
     venueSpaceIds: number[];
 }
 
@@ -63,8 +62,8 @@ export interface BookingSessionRequest {
  * Request body accepted by POST /api/bookings.
  *
  * Exactly one of customerId or newCustomer must be supplied.
- * The backend validates the booking status, hold expiry,
- * session timings, venue spaces, and availability.
+ * Session timings are derived by the backend from the
+ * selected timing preset.
  */
 export interface BookingRequest {
     customerId?: number | null;
@@ -111,7 +110,6 @@ export const getAllBookings = async (
  *
  * The backend handles customer creation, venue-space locking,
  * availability validation, and persistence transactionally.
- * Do not create the customer through a separate API call first.
  */
 export const createBooking = async (
     request: BookingRequest
@@ -122,5 +120,4 @@ export const createBooking = async (
     );
 
     return response.data;
-
 };

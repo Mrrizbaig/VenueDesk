@@ -11,10 +11,11 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 
 
-// This repository is particularly important because it will support booking conflict detection.
+// This repository is particularly important because this supports booking conflict detection.
 // This query detects conflicts, but it does not prevent two simultaneous transactions from both passing the check.
 @Repository
 public interface SessionAllocationRepository
@@ -49,5 +50,18 @@ public interface SessionAllocationRepository
             @Param("requestedStart") LocalDateTime requestedStart,
             @Param("requestedEnd") LocalDateTime requestedEnd,
             @Param("excludedBookingId") Long excludedBookingId
+    );
+
+    // Retrieve allocations for multiple calendar sessions in one query.
+    // Fetching VenueSpace avoids additional queries when building calendar responses.
+    @Query("""
+            SELECT sa
+            FROM SessionAllocation sa
+            JOIN FETCH sa.venueSpace vs
+            WHERE sa.session.id IN :sessionIds
+            ORDER BY sa.session.id ASC, vs.displayOrder ASC
+            """)
+    List<SessionAllocation> findCalendarAllocations(
+            @Param("sessionIds") Collection<Long> sessionIds
     );
 }

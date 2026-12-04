@@ -1,4 +1,39 @@
 $kind: http-request
-url: ""
-method: GET
+url: "{{baseUrl}}/api/bookings"
+method: POST
+body:
+  type: json
+  content: "{\r
+
+    \  \"customerId\": 1,\r
+
+    \  \"newCustomer\": null,\r
+
+    \  \"venueId\": 1,\r
+
+    \  \"eventType\": \"Wedding\",\r
+
+    \  \"eventName\": \"Wedding Reception\",\r
+
+    \  \"eventDetails\": \"Family wedding reception\",\r
+
+    \  \"expectedGuestCount\": 500,\r
+
+    \  \"status\": \"CONFIRMED\",\r
+
+    \  \"sessions\": [\r
+
+    \    {\r
+
+    \      \"startAt\": \"2026-12-01T09:00:00\",\r
+
+    \      \"endAt\": \"2026-12-01T14:00:00\",\r
+
+    \      \"venueSpaceIds\": [1]\r
+
+    \    }\r
+
+    \  ]\r
+
+    }"
 order: 4476466806373521

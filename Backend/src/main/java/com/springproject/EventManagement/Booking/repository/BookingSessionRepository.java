@@ -64,4 +64,25 @@ public interface BookingSessionRepository
             @Param("bookingStatus") BookingStatus bookingStatus,
             @Param("currentDateTime") LocalDateTime currentDateTime
     );
+
+    // Retrieve every active booking session overlapping a calendar month.
+    // Fetching the booking here avoids an additional query per session.
+    @Query("""
+            SELECT bs
+            FROM BookingSession bs
+            JOIN FETCH bs.booking b
+            WHERE b.venue.id = :venueId
+            AND bs.status = :sessionStatus
+            AND b.status IN :bookingStatuses
+            AND bs.startAt < :monthEnd
+            AND bs.endAt > :monthStart
+            ORDER BY bs.startAt ASC
+            """)
+    List<BookingSession> findCalendarSessions(
+            @Param("venueId") Long venueId,
+            @Param("sessionStatus") BookingSessionStatus sessionStatus,
+            @Param("bookingStatuses") List<BookingStatus> bookingStatuses,
+            @Param("monthStart") LocalDateTime monthStart,
+            @Param("monthEnd") LocalDateTime monthEnd
+    );
 }

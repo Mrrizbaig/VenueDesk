@@ -10,8 +10,10 @@ import com.springproject.EventManagement.User.repository.UserRepository;
 
 import com.springproject.EventManagement.Venue.entity.Venue;
 import com.springproject.EventManagement.Venue.entity.VenueSpace;
+import com.springproject.EventManagement.Venue.entity.TimingPreset;
 import com.springproject.EventManagement.Venue.repository.VenueRepository;
 import com.springproject.EventManagement.Venue.repository.VenueSpaceRepository;
+import com.springproject.EventManagement.Venue.repository.TimingPresetRepository;
 import com.springproject.EventManagement.Venue.repository.OwnerVenueAccessRepository;
 
 import org.springframework.data.domain.Page;
@@ -42,6 +44,7 @@ public class BookingService {
     private final CustomerRepository customerRepository;
     private final VenueRepository venueRepository;
     private final VenueSpaceRepository venueSpaceRepository;
+    private final TimingPresetRepository timingPresetRepository;
     private final UserRepository userRepository;
     private final OwnerVenueAccessRepository ownerVenueAccessRepository;
 
@@ -52,6 +55,7 @@ public class BookingService {
             CustomerRepository customerRepository,
             VenueRepository venueRepository,
             VenueSpaceRepository venueSpaceRepository,
+            TimingPresetRepository timingPresetRepository,
             UserRepository userRepository,
             OwnerVenueAccessRepository ownerVenueAccessRepository
     ) {
@@ -61,6 +65,7 @@ public class BookingService {
         this.customerRepository = customerRepository;
         this.venueRepository = venueRepository;
         this.venueSpaceRepository = venueSpaceRepository;
+        this.timingPresetRepository = timingPresetRepository;
         this.userRepository = userRepository;
         this.ownerVenueAccessRepository = ownerVenueAccessRepository;
     }
@@ -190,6 +195,7 @@ public class BookingService {
         // TreeSet removes duplicate IDs and keeps them sorted.
         // Consistent lock ordering helps reduce deadlock risk.
         Set<Long> requestedSpaceIds = new TreeSet<>();
+        List<SessionDetails> sessionDetailsList = new ArrayList<>();
 
         for (BookingSessionRequest sessionRequest : sessionRequests) {
 
@@ -199,14 +205,49 @@ public class BookingService {
                 );
             }
 
-            LocalDateTime startAt = sessionRequest.getStartAt();
-            LocalDateTime endAt = sessionRequest.getEndAt();
-
-            if (startAt == null || endAt == null) {
+            if (sessionRequest.getTimingPresetId() == null) {
                 throw new IllegalArgumentException(
-                        "Session start and end times are required."
+                        "Timing preset is required."
                 );
             }
+
+            if (sessionRequest.getSessionDate() == null) {
+                throw new IllegalArgumentException(
+                        "Session date is required."
+                );
+            }
+
+            TimingPreset timingPreset = timingPresetRepository
+                    .findById(sessionRequest.getTimingPresetId())
+                    .orElseThrow(() ->
+                            new IllegalArgumentException("Timing preset not found.")
+                    );
+
+            if (!timingPreset.isActive()) {
+                throw new IllegalArgumentException(
+                        "The selected timing preset is inactive."
+                );
+            }
+
+            if (!timingPreset.getVenue().getId().equals(venue.getId())) {
+                throw new IllegalArgumentException(
+                        "The selected timing preset does not belong to the selected venue."
+                );
+            }
+
+            // Presets must start and end on the same calendar day.
+            if (timingPreset.getStartTime() == null ||
+                    timingPreset.getEndTime() == null ||
+                    !timingPreset.getEndTime().isAfter(timingPreset.getStartTime())) {
+                throw new IllegalArgumentException(
+                        "The selected timing preset must end after it starts and cannot extend past midnight."
+                );
+            }
+
+            LocalDateTime startAt =
+                    sessionRequest.getSessionDate().atTime(timingPreset.getStartTime());
+            LocalDateTime endAt =
+                    sessionRequest.getSessionDate().atTime(timingPreset.getEndTime());
 
             if (!startAt.isAfter(now)) {
                 throw new IllegalArgumentException(
@@ -214,11 +255,9 @@ public class BookingService {
                 );
             }
 
-            if (!startAt.isBefore(endAt)) {
-                throw new IllegalArgumentException(
-                        "Session start time must be earlier than end time."
-                );
-            }
+            sessionDetailsList.add(
+                    new SessionDetails(sessionRequest, timingPreset, startAt, endAt)
+            );
 
             List<Long> spaceIds = sessionRequest.getVenueSpaceIds();
 
@@ -248,7 +287,7 @@ public class BookingService {
         }
 
         // 7. Detect conflicts between sessions in this same request.
-        validateNoInternalSessionConflicts(sessionRequests);
+        validateNoInternalSessionConflicts(sessionDetailsList);
 
         // 8. Lock all requested venue spaces before checking database conflicts.
         List<VenueSpace> lockedSpaces =
@@ -286,17 +325,17 @@ public class BookingService {
                 BookingStatus.CONFIRMED
         );
 
-        for (BookingSessionRequest sessionRequest : sessionRequests) {
+        for (SessionDetails sessionDetails : sessionDetailsList) {
 
-            for (Long spaceId : sessionRequest.getVenueSpaceIds()) {
+            for (Long spaceId : sessionDetails.request().getVenueSpaceIds()) {
 
                 long conflicts =
                         sessionAllocationRepository.countOverlappingAllocations(
                                 spaceId,
                                 BookingSessionStatus.ACTIVE,
                                 blockingStatuses,
-                                sessionRequest.getStartAt(),
-                                sessionRequest.getEndAt(),
+                                sessionDetails.startAt(),
+                                sessionDetails.endAt(),
                                 null
                         );
 
@@ -355,13 +394,14 @@ public class BookingService {
         // 11. Create sessions and their allocations.
         List<BookingSessionResponse> sessionResponses = new ArrayList<>();
 
-        for (BookingSessionRequest sessionRequest : sessionRequests) {
+        for (SessionDetails sessionDetails : sessionDetailsList) {
 
             BookingSession session = new BookingSession();
 
             session.setBooking(savedBooking);
-            session.setStartAt(sessionRequest.getStartAt());
-            session.setEndAt(sessionRequest.getEndAt());
+            session.setTimingPreset(sessionDetails.timingPreset());
+            session.setStartAt(sessionDetails.startAt());
+            session.setEndAt(sessionDetails.endAt());
             session.setStatus(BookingSessionStatus.ACTIVE);
 
             BookingSession savedSession =
@@ -369,7 +409,7 @@ public class BookingService {
 
             List<SessionAllocation> allocations = new ArrayList<>();
 
-            for (Long spaceId : sessionRequest.getVenueSpaceIds()) {
+            for (Long spaceId : sessionDetails.request().getVenueSpaceIds()) {
 
                 SessionAllocation allocation = new SessionAllocation();
 
@@ -672,22 +712,22 @@ public class BookingService {
     // Prevent overlapping sessions within the same booking request
     // when they attempt to reserve the same venue space.
     private void validateNoInternalSessionConflicts(
-            List<BookingSessionRequest> sessions
+            List<SessionDetails> sessions
     ) {
 
         for (int i = 0; i < sessions.size(); i++) {
 
-            BookingSessionRequest first = sessions.get(i);
+            SessionDetails first = sessions.get(i);
 
             for (int j = i + 1; j < sessions.size(); j++) {
 
-                BookingSessionRequest second = sessions.get(j);
+                SessionDetails second = sessions.get(j);
 
                 // Check whether the two sessions share any venue space.
                 Set<Long> commonSpaceIds =
-                        new HashSet<>(first.getVenueSpaceIds());
+                        new HashSet<>(first.request().getVenueSpaceIds());
 
-                commonSpaceIds.retainAll(second.getVenueSpaceIds());
+                commonSpaceIds.retainAll(second.request().getVenueSpaceIds());
 
                 if (commonSpaceIds.isEmpty()) {
                     continue;
@@ -696,8 +736,8 @@ public class BookingService {
                 // Half-open interval overlap:
                 // first.start < second.end AND first.end > second.start.
                 boolean overlaps =
-                        first.getStartAt().isBefore(second.getEndAt()) &&
-                                first.getEndAt().isAfter(second.getStartAt());
+                        first.startAt().isBefore(second.endAt()) &&
+                                first.endAt().isAfter(second.startAt());
 
                 if (overlaps) {
                     throw new IllegalArgumentException(
@@ -707,6 +747,15 @@ public class BookingService {
                 }
             }
         }
+    }
+
+    // Holds the validated preset and its date-specific session boundaries.
+    private record SessionDetails(
+            BookingSessionRequest request,
+            TimingPreset timingPreset,
+            LocalDateTime startAt,
+            LocalDateTime endAt
+    ) {
     }
 
     // Retrieve the authenticated application user.

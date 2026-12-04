@@ -1,6 +1,7 @@
 
 package com.springproject.EventManagement.Booking.entity;
 
+import com.springproject.EventManagement.Venue.entity.TimingPreset;
 import jakarta.persistence.*;
 
 import java.time.LocalDateTime;
@@ -30,7 +31,14 @@ public class BookingSession {
     @JoinColumn(name = "booking_id", nullable = false)
     private Booking booking;
 
-    // Actual date and time of this individual event session.
+    // The preset selected for this booking session.
+    // Nullable temporarily to accommodate existing sessions.
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "timing_preset_id")
+    private TimingPreset timingPreset;
+
+    // Actual date and time, derived from the selected preset.
+    // Retained for existing availability and overlap validation.
     @Column(name = "start_at", nullable = false)
     private LocalDateTime startAt;
 
@@ -56,6 +64,14 @@ public class BookingSession {
 
     public void setBooking(Booking booking) {
         this.booking = booking;
+    }
+
+    public TimingPreset getTimingPreset() {
+        return timingPreset;
+    }
+
+    public void setTimingPreset(TimingPreset timingPreset) {
+        this.timingPreset = timingPreset;
     }
 
     public LocalDateTime getStartAt() {

@@ -1,23 +1,18 @@
-
 package com.springproject.EventManagement.Booking.dto;
 
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Future;
 
-import java.time.LocalDateTime;
+import java.time.LocalDate;
 import java.util.List;
 
-
-// The service must verify that every supplied space exists, is active, and belongs to the booking's venue.
 public class BookingSessionRequest {
 
-    @NotNull(message = "Session start time is required.")
-    @Future(message = "Session start time must be in the future.")
-    private LocalDateTime startAt;
+    @NotNull(message = "Timing preset is required.")
+    private Long timingPresetId;
 
-    @NotNull(message = "Session end time is required.")
-    private LocalDateTime endAt;
+    @NotNull(message = "Session date is required.")
+    private LocalDate sessionDate;
 
     @NotEmpty(message = "At least one venue space must be allocated.")
     private List<@NotNull(message = "Venue space ID cannot be null.") Long> venueSpaceIds;
@@ -25,20 +20,20 @@ public class BookingSessionRequest {
     public BookingSessionRequest() {
     }
 
-    public LocalDateTime getStartAt() {
-        return startAt;
+    public Long getTimingPresetId() {
+        return timingPresetId;
     }
 
-    public void setStartAt(LocalDateTime startAt) {
-        this.startAt = startAt;
+    public void setTimingPresetId(Long timingPresetId) {
+        this.timingPresetId = timingPresetId;
     }
 
-    public LocalDateTime getEndAt() {
-        return endAt;
+    public LocalDate getSessionDate() {
+        return sessionDate;
     }
 
-    public void setEndAt(LocalDateTime endAt) {
-        this.endAt = endAt;
+    public void setSessionDate(LocalDate sessionDate) {
+        this.sessionDate = sessionDate;
     }
 
     public List<Long> getVenueSpaceIds() {

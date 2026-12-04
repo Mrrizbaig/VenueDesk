@@ -15,17 +15,45 @@ export interface VenueSpaceResponse {
 }
 
 /**
+ * Matches the backend TimingPresetResponse DTO.
+ * Timing presets define the start and end times for a booking session.
+ */
+export interface TimingPresetResponse {
+    id: number;
+    venueId: number;
+    name: string;
+    startTime: string;
+    endTime: string;
+    active: boolean;
+}
+
+/**
  * Fetches active spaces belonging to the selected venue.
  *
  * The backend validates that the venue exists and is active.
- * We use this endpoint rather than fetching all spaces because
- * inactive spaces must not be selectable for a new booking.
+ * Inactive spaces must not be selectable for a new booking.
  */
 export const getActiveVenueSpaces = async (
     venueId: number
 ): Promise<VenueSpaceResponse[]> => {
     const response = await api.get<VenueSpaceResponse[]>(
         `/api/venues/${venueId}/spaces`
+    );
+
+    return response.data;
+};
+
+/**
+ * Fetches active timing presets for the selected venue.
+ *
+ * The booking form uses these presets instead of allowing
+ * users to enter arbitrary start and end times.
+ */
+export const getActiveTimingPresets = async (
+    venueId: number
+): Promise<TimingPresetResponse[]> => {
+    const response = await api.get<TimingPresetResponse[]>(
+        `/api/venues/${venueId}/timing-presets`
     );
 
     return response.data;

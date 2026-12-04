@@ -1,12 +1,14 @@
-
-import { useEffect, useState } from "react";
-import { useNavigate, useOutletContext } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import {
+    useLocation,
+    useNavigate,
+    useOutletContext,
+} from "react-router-dom";
 import {
     ArrowLeft,
     Building2,
     CalendarDays,
     CheckCircle2,
-    Clock3,
     Loader2,
     Plus,
     Search,
@@ -27,7 +29,9 @@ import {
 } from "@/api/customerApi";
 
 import {
+    getActiveTimingPresets,
     getActiveVenueSpaces,
+    type TimingPresetResponse,
     type VenueSpaceResponse,
 } from "@/api/venueSpaceApi";
 
@@ -37,24 +41,43 @@ interface DashboardOutletContext {
     selectedVenueId: number | null;
 }
 
+interface CalendarNavigationState {
+    sessionDate?: string;
+}
+
 interface SessionForm {
     id: number;
-    startAt: string;
-    endAt: string;
+    sessionDate: string;
+    timingPresetId: number | null;
     venueSpaceIds: number[];
 }
 
 type CustomerMode = "EXISTING" | "NEW";
 type CustomerSearchMode = "MOBILE" | "NAME";
 
+const EVENT_TYPES = [
+    { value: "BIRTHDAY", label: "Birthday" },
+    { value: "NIKAH", label: "Nikah" },
+    { value: "VALIMA", label: "Valima" },
+    { value: "WEDDING", label: "Wedding" },
+    { value: "RECEPTION", label: "Reception" },
+    { value: "ENGAGEMENT", label: "Engagement" },
+    { value: "ANNIVERSARY", label: "Anniversary" },
+    { value: "CORPORATE_EVENT", label: "Corporate Event" },
+    { value: "CONFERENCE", label: "Conference" },
+    { value: "BABY_SHOWER", label: "Baby Shower" },
+    { value: "AQIQAH", label: "Haqiqa" },
+    { value: "OTHER", label: "Other" },
+] as const;
+
 const INPUT_CLASS =
-    "h-11 w-full rounded-lg border border-[#E8DCCF] bg-[#FFFDF9] px-3 text-sm text-[#4A0712] outline-none transition placeholder:text-[#B9A99A] focus:border-[#B08B52] focus:ring-2 focus:ring-[#B08B52]/10 disabled:cursor-not-allowed disabled:opacity-60";
+    "h-12 w-full rounded-lg border border-[#E8DCCF] bg-[#FFFDF9] px-3 text-sm text-[#4A0712] outline-none transition placeholder:text-[#B9A99A] focus:border-[#B08B52] focus:ring-2 focus:ring-[#B08B52]/10 disabled:cursor-not-allowed disabled:opacity-60";
 
 const TEXTAREA_CLASS =
     "min-h-24 w-full rounded-lg border border-[#E8DCCF] bg-[#FFFDF9] px-3 py-3 text-sm text-[#4A0712] outline-none transition placeholder:text-[#B9A99A] focus:border-[#B08B52] focus:ring-2 focus:ring-[#B08B52]/10";
 
 const LABEL_CLASS =
-    "mb-2 block text-xs font-medium text-[#806F64]";
+    "mb-2 block text-sm font-medium text-[#806F64]";
 
 function getCurrentLocalDateTime(): string {
     const now = new Date();
@@ -65,9 +88,68 @@ function getCurrentLocalDateTime(): string {
     const hours = String(now.getHours()).padStart(2, "0");
     const minutes = String(now.getMinutes()).padStart(2, "0");
 
-    // Keep the browser's local time. The backend expects LocalDateTime,
-    // so do not convert this value to UTC using toISOString().
     return `${year}-${month}-${day}T${hours}:${minutes}`;
+}
+
+function getTodayLocalDate(): string {
+    return getCurrentLocalDateTime().slice(0, 10);
+}
+
+/** Converts YYYY-MM-DD to the date format shown in the form. */
+function formatDateForDisplay(isoDate: string): string {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) {
+        return "";
+    }
+
+    const [year, month, day] = isoDate.split("-");
+    return day + "/" + month + "/" + year;
+}
+
+/** Parses DD/MM/YYYY strictly and returns YYYY-MM-DD for the API. */
+function parseDisplayDate(value: string): string | null {
+    const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value.trim());
+
+    if (!match) {
+        return null;
+    }
+
+    const day = Number(match[1]);
+    const month = Number(match[2]);
+    const year = Number(match[3]);
+    const date = new Date(year, month - 1, day);
+
+    if (
+        date.getFullYear() !== year ||
+        date.getMonth() !== month - 1 ||
+        date.getDate() !== day
+    ) {
+        return null;
+    }
+
+    return (
+        String(year).padStart(4, "0") + "-" +
+        String(month).padStart(2, "0") + "-" +
+        String(day).padStart(2, "0")
+    );
+}
+
+/** Inserts DD/MM/YYYY separators while the user types digits. */
+function formatDateInput(value: string): string {
+    const digits = value.replace(/\D/g, "").slice(0, 8);
+
+    if (digits.length <= 2) {
+        return digits;
+    }
+
+    if (digits.length <= 4) {
+        return digits.slice(0, 2) + "/" + digits.slice(2);
+    }
+
+    return (
+        digits.slice(0, 2) + "/" +
+        digits.slice(2, 4) + "/" +
+        digits.slice(4)
+    );
 }
 
 function getApiErrorMessage(error: unknown): string {
@@ -99,11 +181,14 @@ function getApiErrorMessage(error: unknown): string {
     return "Something went wrong. Please check the details and try again.";
 }
 
-function createEmptySession(id: number): SessionForm {
+function createEmptySession(
+    id: number,
+    sessionDate: string
+): SessionForm {
     return {
         id,
-        startAt: "",
-        endAt: "",
+        sessionDate,
+        timingPresetId: null,
         venueSpaceIds: [],
     };
 }
@@ -119,15 +204,15 @@ function SectionHeading({
 }) {
     return (
         <div className="mb-5 flex items-start gap-3">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F1E6D8] text-xs font-semibold text-[#7A1020]">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#F1E6D8] text-sm font-semibold text-[#7A1020]">
                 {number}
             </div>
 
             <div>
-                <h2 className="text-lg font-semibold text-[#4A0712]">
+                <h2 className="text-xl font-semibold text-[#4A0712]">
                     {title}
                 </h2>
-                <p className="mt-1 text-xs leading-relaxed text-[#9A8274]">
+                <p className="mt-1 text-sm leading-relaxed text-[#9A8274]">
                     {description}
                 </p>
             </div>
@@ -137,9 +222,19 @@ function SectionHeading({
 
 function ManualBookingPage() {
     const navigate = useNavigate();
+    const location = useLocation();
 
     const { selectedVenueId } =
         useOutletContext<DashboardOutletContext>();
+
+    const navigationState =
+        location.state as CalendarNavigationState | null;
+
+    const initialDate =
+        navigationState?.sessionDate &&
+        /^\d{4}-\d{2}-\d{2}$/.test(navigationState.sessionDate)
+            ? navigationState.sessionDate
+            : getTodayLocalDate();
 
     // Customer selection
     const [customerMode, setCustomerMode] =
@@ -168,6 +263,7 @@ function ManualBookingPage() {
 
     // Event details
     const [eventType, setEventType] = useState("");
+    const [otherEventType, setOtherEventType] = useState("");
     const [eventName, setEventName] = useState("");
     const [eventDetails, setEventDetails] = useState("");
     const [expectedGuestCount, setExpectedGuestCount] = useState("");
@@ -178,18 +274,25 @@ function ManualBookingPage() {
 
     const [holdExpiresAt, setHoldExpiresAt] = useState("");
 
-    // Venue spaces and sessions
+    // Venue spaces and timing presets
     const [venueSpaces, setVenueSpaces] =
         useState<VenueSpaceResponse[]>([]);
 
-    const [isLoadingSpaces, setIsLoadingSpaces] = useState(false);
-    const [spaceError, setSpaceError] = useState<string | null>(null);
+    const [timingPresets, setTimingPresets] =
+        useState<TimingPresetResponse[]>([]);
+
+    const [isLoadingVenueData, setIsLoadingVenueData] =
+        useState(false);
+
+    const [venueDataError, setVenueDataError] =
+        useState<string | null>(null);
 
     const [sessions, setSessions] = useState<SessionForm[]>([
-        createEmptySession(1),
+        createEmptySession(1, formatDateForDisplay(initialDate)),
     ]);
 
     const [nextSessionId, setNextSessionId] = useState(2);
+    const datePickerRefs = useRef<Record<number, HTMLInputElement | null>>({});
 
     // Submission state
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -197,47 +300,53 @@ function ManualBookingPage() {
     const [successReference, setSuccessReference] =
         useState<string | null>(null);
 
-    // Load active spaces whenever the selected venue changes.
+    // Load active venue spaces and timing presets together.
+    // Both are required to construct a valid booking session.
     useEffect(() => {
         if (selectedVenueId === null) {
             setVenueSpaces([]);
+            setTimingPresets([]);
             return;
         }
 
         let isMounted = true;
 
-        const loadVenueSpaces = async () => {
+        const loadVenueData = async () => {
             try {
-                setIsLoadingSpaces(true);
-                setSpaceError(null);
+                setIsLoadingVenueData(true);
+                setVenueDataError(null);
 
-                const spaces =
-                    await getActiveVenueSpaces(selectedVenueId);
+                const [spaces, presets] = await Promise.all([
+                    getActiveVenueSpaces(selectedVenueId),
+                    getActiveTimingPresets(selectedVenueId),
+                ]);
 
                 if (isMounted) {
                     setVenueSpaces(spaces);
+                    setTimingPresets(presets);
                 }
             } catch (error) {
-                console.error("Unable to load venue spaces:", error);
+                console.error("Unable to load venue booking data:", error);
 
                 if (isMounted) {
-                    setSpaceError(
-                        "Unable to load venue spaces. Please try again."
+                    setVenueDataError(
+                        getApiErrorMessage(error)
                     );
                 }
             } finally {
                 if (isMounted) {
-                    setIsLoadingSpaces(false);
+                    setIsLoadingVenueData(false);
                 }
             }
         };
 
-        void loadVenueSpaces();
+        void loadVenueData();
 
-        // Clear old selections when the user switches venues.
+        // Clear previous venue-space selections when switching venues.
         setSessions((previous) =>
             previous.map((session) => ({
                 ...session,
+                timingPresetId: null,
                 venueSpaceIds: [],
             }))
         );
@@ -264,7 +373,7 @@ function ManualBookingPage() {
             !/^[0-9]{10,15}$/.test(query)
         ) {
             setCustomerSearchError(
-                "Enter a valid mobile number containing 10 to 15 digits."
+                "Enter a valid customer mobile number."
             );
             return;
         }
@@ -308,7 +417,7 @@ function ManualBookingPage() {
     const addSession = () => {
         setSessions((previous) => [
             ...previous,
-            createEmptySession(nextSessionId),
+            createEmptySession(nextSessionId, formatDateForDisplay(getTodayLocalDate())),
         ]);
 
         setNextSessionId((previous) => previous + 1);
@@ -360,7 +469,7 @@ function ManualBookingPage() {
             }
 
             if (!/^[0-9]{10,15}$/.test(newCustomer.mobileNumber.trim())) {
-                return "Enter a valid customer mobile number containing 10 to 15 digits.";
+                return "Enter a valid customer mobile number.";
             }
 
             if (
@@ -373,12 +482,15 @@ function ManualBookingPage() {
             }
         }
 
-        if (!eventType.trim()) {
-            return "Event type is required.";
+        if (!eventType) {
+            return "Select an event type.";
         }
 
-        if (eventType.trim().length > 80) {
-            return "Event type cannot exceed 80 characters.";
+        if (
+            eventType === "OTHER" &&
+            otherEventType.trim().length > 80
+        ) {
+            return "Custom event type cannot exceed 80 characters.";
         }
 
         if (
@@ -412,22 +524,34 @@ function ManualBookingPage() {
             return "A booking must contain at least one session.";
         }
 
-        const now = getCurrentLocalDateTime();
+        const today = getTodayLocalDate();
 
         for (let index = 0; index < sessions.length; index++) {
             const session = sessions[index];
             const sessionNumber = index + 1;
 
-            if (!session.startAt || !session.endAt) {
-                return `Enter both start and end times for session ${sessionNumber}.`;
+            const isoSessionDate = parseDisplayDate(session.sessionDate);
+
+            if (!isoSessionDate) {
+                return `Enter a valid session date in DD/MM/YYYY format for session ${sessionNumber}.`;
             }
 
-            if (session.startAt <= now) {
-                return `Session ${sessionNumber} must start in the future.`;
+            if (isoSessionDate < today) {
+                return `Session ${sessionNumber} cannot be in the past.`;
             }
 
-            if (session.startAt >= session.endAt) {
-                return `Session ${sessionNumber} must end after it starts.`;
+            if (session.timingPresetId === null) {
+                return `Select a timing preset for session ${sessionNumber}.`;
+            }
+
+            if (
+                !timingPresets.some(
+                    (preset) =>
+                        preset.id === session.timingPresetId &&
+                        preset.active
+                )
+            ) {
+                return `The selected timing preset for session ${sessionNumber} is unavailable.`;
             }
 
             if (session.venueSpaceIds.length === 0) {
@@ -459,7 +583,20 @@ function ManualBookingPage() {
             return;
         }
 
-        // Build the request to match the backend BookingRequest DTO.
+        // Keep OTHER as the event category for consistent analytics.
+        // The optional custom description is stored in eventDetails.
+        const customEventDetails =
+            eventType === "OTHER" && otherEventType.trim()
+                ? `Other event type: ${otherEventType.trim()}`
+                : "";
+
+        const combinedEventDetails = [
+            customEventDetails,
+            eventDetails.trim(),
+        ]
+            .filter(Boolean)
+            .join("\n\n");
+
         const request: BookingRequest = {
             venueId: selectedVenueId!,
             customerId:
@@ -470,15 +607,14 @@ function ManualBookingPage() {
                 customerMode === "NEW"
                     ? {
                         fullName: newCustomer.fullName.trim(),
-                        mobileNumber:
-                            newCustomer.mobileNumber.trim(),
+                        mobileNumber: newCustomer.mobileNumber.trim(),
                         email: newCustomer.email.trim() || undefined,
                         address: newCustomer.address.trim() || undefined,
                     }
                     : undefined,
-            eventType: eventType.trim(),
+            eventType,
             eventName: eventName.trim() || undefined,
-            eventDetails: eventDetails.trim() || undefined,
+            eventDetails: combinedEventDetails || undefined,
             expectedGuestCount: Number(expectedGuestCount),
             status: status as BookingStatus,
             holdExpiresAt:
@@ -486,8 +622,8 @@ function ManualBookingPage() {
                     ? holdExpiresAt
                     : undefined,
             sessions: sessions.map((session) => ({
-                startAt: session.startAt,
-                endAt: session.endAt,
+                timingPresetId: session.timingPresetId!,
+                sessionDate: parseDisplayDate(session.sessionDate)!,
                 venueSpaceIds: session.venueSpaceIds,
             })),
         };
@@ -523,7 +659,7 @@ function ManualBookingPage() {
                     </p>
 
                     <h1
-                        className="mt-2 text-4xl text-[#4A0712]"
+                        className="mt-2 text-4xl font-semibold text-[#4A0712]"
                         style={{
                             fontFamily:
                                 "'Cormorant Garamond Variable', serif",
@@ -550,7 +686,7 @@ function ManualBookingPage() {
                         onClick={() =>
                             navigate("/dashboard/bookings")
                         }
-                        className="mt-7 inline-flex h-11 w-full items-center justify-center rounded-lg bg-[#7A1020] px-5 text-sm font-semibold text-[#FAF6F0] transition hover:bg-[#4A0712] sm:w-auto"
+                        className="mt-7 inline-flex h-12 w-full items-center justify-center rounded-lg bg-[#7A1020] px-5 text-base font-semibold text-[#FAF6F0] transition hover:bg-[#4A0712] sm:w-auto"
                     >
                         View All Bookings
                     </button>
@@ -566,9 +702,9 @@ function ManualBookingPage() {
                 <button
                     type="button"
                     onClick={() => navigate("/dashboard/bookings")}
-                    className="mb-5 inline-flex items-center gap-2 text-xs font-medium text-[#806F64] transition hover:text-[#7A1020]"
+                    className="mb-5 inline-flex items-center gap-2 text-sm font-medium text-[#806F64] transition hover:text-[#7A1020]"
                 >
-                    <ArrowLeft size={15} />
+                    <ArrowLeft size={17} />
                     Back to all bookings
                 </button>
 
@@ -577,7 +713,7 @@ function ManualBookingPage() {
                 </p>
 
                 <h1
-                    className="mt-1 text-4xl text-[#4A0712]"
+                    className="mt-1 text-4xl font-semibold text-[#4A0712] sm:text-5xl"
                     style={{
                         fontFamily:
                             "'Cormorant Garamond Variable', serif",
@@ -586,7 +722,7 @@ function ManualBookingPage() {
                     Create Manual Booking
                 </h1>
 
-                <p className="mt-2 text-sm text-[#806F64]">
+                <p className="mt-2 text-base text-[#806F64]">
                     Add a booking directly for your venue without waiting
                     for a customer request.
                 </p>
@@ -615,7 +751,7 @@ function ManualBookingPage() {
                                 setCustomerMode("EXISTING");
                                 setCustomerSearchError(null);
                             }}
-                            className={`rounded-lg px-4 py-2 text-xs font-semibold transition ${
+                            className={`rounded-lg px-5 py-3 text-sm font-semibold transition ${
                                 customerMode === "EXISTING"
                                     ? "bg-[#7A1020] text-[#FAF6F0]"
                                     : "border border-[#E8DCCF] bg-[#FAF6F0] text-[#806F64] hover:border-[#B08B52]"
@@ -631,7 +767,7 @@ function ManualBookingPage() {
                                 setSelectedCustomer(null);
                                 setCustomerSearchError(null);
                             }}
-                            className={`rounded-lg px-4 py-2 text-xs font-semibold transition ${
+                            className={`rounded-lg px-5 py-3 text-sm font-semibold transition ${
                                 customerMode === "NEW"
                                     ? "bg-[#7A1020] text-[#FAF6F0]"
                                     : "border border-[#E8DCCF] bg-[#FAF6F0] text-[#806F64] hover:border-[#B08B52]"
@@ -654,11 +790,11 @@ function ManualBookingPage() {
                                             <p className="text-sm font-semibold text-[#4A0712]">
                                                 {selectedCustomer.fullName}
                                             </p>
-                                            <p className="mt-1 text-xs text-[#806F64]">
+                                            <p className="mt-1 text-sm text-[#806F64]">
                                                 {selectedCustomer.mobileNumber}
                                             </p>
                                             {selectedCustomer.email && (
-                                                <p className="mt-1 text-xs text-[#806F64]">
+                                                <p className="mt-1 text-sm text-[#806F64]">
                                                     {selectedCustomer.email}
                                                 </p>
                                             )}
@@ -672,7 +808,7 @@ function ManualBookingPage() {
                                             setCustomers([]);
                                             setSearchValue("");
                                         }}
-                                        className="text-xs font-semibold text-[#7A1020] hover:underline"
+                                        className="text-sm font-semibold text-[#7A1020] hover:underline"
                                     >
                                         Change Customer
                                     </button>
@@ -685,7 +821,7 @@ function ManualBookingPage() {
                                             onClick={() =>
                                                 setSearchMode("MOBILE")
                                             }
-                                            className={`rounded-md px-3 py-2 text-xs font-medium ${
+                                            className={`rounded-md px-4 py-2.5 text-sm font-medium ${
                                                 searchMode === "MOBILE"
                                                     ? "bg-[#F1E6D8] text-[#7A1020]"
                                                     : "text-[#806F64] hover:bg-[#FAF6F0]"
@@ -699,7 +835,7 @@ function ManualBookingPage() {
                                             onClick={() =>
                                                 setSearchMode("NAME")
                                             }
-                                            className={`rounded-md px-3 py-2 text-xs font-medium ${
+                                            className={`rounded-md px-4 py-2.5 text-sm font-medium ${
                                                 searchMode === "NAME"
                                                     ? "bg-[#F1E6D8] text-[#7A1020]"
                                                     : "text-[#806F64] hover:bg-[#FAF6F0]"
@@ -712,7 +848,7 @@ function ManualBookingPage() {
                                     <div className="flex flex-col gap-2 sm:flex-row">
                                         <div className="relative flex-1">
                                             <Search
-                                                size={16}
+                                                size={17}
                                                 className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9A8274]"
                                             />
                                             <input
@@ -743,22 +879,22 @@ function ManualBookingPage() {
                                                 void searchCustomers()
                                             }
                                             disabled={isSearchingCustomers}
-                                            className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-[#7A1020] px-5 text-xs font-semibold text-[#FAF6F0] transition hover:bg-[#4A0712] disabled:cursor-not-allowed disabled:opacity-60"
+                                            className="inline-flex h-12 items-center justify-center gap-2 rounded-lg bg-[#7A1020] px-6 text-sm font-semibold text-[#FAF6F0] transition hover:bg-[#4A0712] disabled:cursor-not-allowed disabled:opacity-60"
                                         >
                                             {isSearchingCustomers ? (
                                                 <Loader2
-                                                    size={15}
+                                                    size={17}
                                                     className="animate-spin"
                                                 />
                                             ) : (
-                                                <Search size={15} />
+                                                <Search size={17} />
                                             )}
                                             Search
                                         </button>
                                     </div>
 
                                     {customerSearchError && (
-                                        <p className="text-xs text-[#9B3B35]">
+                                        <p className="text-sm text-[#9B3B35]">
                                             {customerSearchError}
                                         </p>
                                     )}
@@ -783,12 +919,12 @@ function ManualBookingPage() {
                                                         <p className="text-sm font-medium text-[#4A0712]">
                                                             {customer.fullName}
                                                         </p>
-                                                        <p className="mt-1 text-xs text-[#9A8274]">
+                                                        <p className="mt-1 text-sm text-[#9A8274]">
                                                             {customer.mobileNumber}
                                                         </p>
                                                     </div>
 
-                                                    <span className="text-xs font-semibold text-[#7A1020]">
+                                                    <span className="text-sm font-semibold text-[#7A1020]">
                                                         Select
                                                     </span>
                                                 </button>
@@ -838,7 +974,6 @@ function ManualBookingPage() {
                                                 ),
                                         }))
                                     }
-                                    placeholder="10 to 15 digit mobile number"
                                     className={INPUT_CLASS}
                                 />
                             </div>
@@ -888,7 +1023,7 @@ function ManualBookingPage() {
                     <SectionHeading
                         number="02"
                         title="Event Details"
-                        description="Provide the event information and expected guest count."
+                        description="Provide the event category and expected guest count."
                     />
 
                     <div className="grid gap-4 sm:grid-cols-2">
@@ -896,17 +1031,44 @@ function ManualBookingPage() {
                             <label className={LABEL_CLASS}>
                                 Event Type *
                             </label>
-                            <input
+                            <select
                                 required
-                                maxLength={80}
                                 value={eventType}
                                 onChange={(event) =>
                                     setEventType(event.target.value)
                                 }
-                                placeholder="e.g. Wedding, Reception, Birthday"
                                 className={INPUT_CLASS}
-                            />
+                            >
+                                <option value="" disabled>
+                                    Select event type
+                                </option>
+                                {EVENT_TYPES.map((type) => (
+                                    <option
+                                        key={type.value}
+                                        value={type.value}
+                                    >
+                                        {type.label}
+                                    </option>
+                                ))}
+                            </select>
                         </div>
+
+                        {eventType === "OTHER" && (
+                            <div>
+                                <label className={LABEL_CLASS}>
+                                    Specify Event Type
+                                </label>
+                                <input
+                                    maxLength={80}
+                                    value={otherEventType}
+                                    onChange={(event) =>
+                                        setOtherEventType(event.target.value)
+                                    }
+                                    placeholder="Optional custom event type"
+                                    className={INPUT_CLASS}
+                                />
+                            </div>
+                        )}
 
                         <div>
                             <label className={LABEL_CLASS}>
@@ -929,7 +1091,7 @@ function ManualBookingPage() {
                             </label>
                             <div className="relative">
                                 <Users
-                                    size={16}
+                                    size={17}
                                     className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9A8274]"
                                 />
                                 <input
@@ -962,7 +1124,7 @@ function ManualBookingPage() {
                                 placeholder="Additional requirements or notes (optional)"
                                 className={TEXTAREA_CLASS}
                             />
-                            <p className="mt-1 text-right text-[10px] text-[#B9A99A]">
+                            <p className="mt-1 text-right text-xs text-[#B9A99A]">
                                 {eventDetails.length}/1000
                             </p>
                         </div>
@@ -987,10 +1149,10 @@ function ManualBookingPage() {
                                     : "border-[#E8DCCF] bg-[#FFFDF9] hover:bg-[#FAF6F0]"
                             }`}
                         >
-                            <p className="text-sm font-semibold text-[#4A0712]">
+                            <p className="text-base font-semibold text-[#4A0712]">
                                 Confirmed
                             </p>
-                            <p className="mt-1 text-xs text-[#806F64]">
+                            <p className="mt-1 text-sm text-[#806F64]">
                                 The booking is confirmed and the selected
                                 spaces will be reserved.
                             </p>
@@ -1005,10 +1167,10 @@ function ManualBookingPage() {
                                     : "border-[#E8DCCF] bg-[#FFFDF9] hover:bg-[#FAF6F0]"
                             }`}
                         >
-                            <p className="text-sm font-semibold text-[#4A0712]">
+                            <p className="text-base font-semibold text-[#4A0712]">
                                 On Hold
                             </p>
-                            <p className="mt-1 text-xs text-[#806F64]">
+                            <p className="mt-1 text-sm text-[#806F64]">
                                 Temporarily reserve the spaces until the
                                 specified expiry time.
                             </p>
@@ -1030,7 +1192,7 @@ function ManualBookingPage() {
                                 }
                                 className={INPUT_CLASS}
                             />
-                            <p className="mt-2 text-[11px] text-[#9A8274]">
+                            <p className="mt-2 text-xs text-[#9A8274]">
                                 The hold must expire in the future.
                             </p>
                         </div>
@@ -1044,67 +1206,68 @@ function ManualBookingPage() {
                             <SectionHeading
                                 number="04"
                                 title="Booking Sessions"
-                                description="Add one or more sessions and allocate the required venue spaces to each."
+                                description="Choose the session date, timing preset and required venue spaces."
                             />
                         </div>
 
                         <button
                             type="button"
                             onClick={addSession}
-                            className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-[#D9C4A5] bg-[#FAF6F0] px-4 text-xs font-semibold text-[#7A1020] transition hover:bg-[#F1E6D8]"
+                            className="inline-flex h-12 shrink-0 items-center justify-center gap-2 rounded-lg border border-[#D9C4A5] bg-[#FAF6F0] px-5 text-sm font-semibold text-[#7A1020] transition hover:bg-[#F1E6D8]"
                         >
-                            <Plus size={15} />
+                            <Plus size={17} />
                             Add Session
                         </button>
                     </div>
 
-                    {spaceError && (
-                        <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
-                            {spaceError}
+                    {venueDataError && (
+                        <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                            {venueDataError}
                         </div>
                     )}
 
-                    {isLoadingSpaces && (
-                        <div className="flex items-center gap-2 rounded-lg bg-[#FAF6F0] px-4 py-3 text-xs text-[#806F64]">
+                    {isLoadingVenueData && (
+                        <div className="flex items-center gap-2 rounded-lg bg-[#FAF6F0] px-4 py-3 text-sm text-[#806F64]">
                             <Loader2
-                                size={15}
+                                size={17}
                                 className="animate-spin"
                             />
-                            Loading venue spaces...
+                            Loading venue spaces and timing presets...
                         </div>
                     )}
 
-                    {!isLoadingSpaces &&
-                        !spaceError &&
-                        venueSpaces.length === 0 && (
+                    {!isLoadingVenueData &&
+                        !venueDataError &&
+                        (venueSpaces.length === 0 ||
+                            timingPresets.length === 0) && (
                             <div className="rounded-lg border border-dashed border-[#D9C4A5] bg-[#FAF6F0] px-4 py-5 text-center">
                                 <Building2
-                                    size={20}
+                                    size={22}
                                     className="mx-auto text-[#B08B52]"
                                 />
-                                <p className="mt-2 text-xs font-medium text-[#7A1020]">
-                                    No active venue spaces found
+                                <p className="mt-2 text-sm font-semibold text-[#7A1020]">
+                                    Venue configuration incomplete
                                 </p>
-                                <p className="mt-1 text-[11px] text-[#9A8274]">
-                                    Configure active spaces for this venue
-                                    before creating a booking.
+                                <p className="mt-1 text-xs text-[#9A8274]">
+                                    Active venue spaces and timing presets
+                                    are required before creating a booking.
                                 </p>
                             </div>
                         )}
 
-                    <div className="space-y-5">
+                    <div className="mt-6 space-y-6">
                         {sessions.map((session, index) => (
                             <div
                                 key={session.id}
-                                className="rounded-xl border border-[#E8DCCF] bg-[#FAF6F0]/60 p-4 sm:p-5"
+                                className="rounded-xl border border-[#E8DCCF] bg-[#FAF6F0]/60 p-5 sm:p-6"
                             >
                                 <div className="mb-5 flex items-center justify-between gap-3">
                                     <div className="flex items-center gap-2">
                                         <CalendarDays
-                                            size={17}
+                                            size={19}
                                             className="text-[#B08B52]"
                                         />
-                                        <h3 className="text-sm font-semibold text-[#4A0712]">
+                                        <h3 className="text-base font-semibold text-[#4A0712]">
                                             Session {index + 1}
                                         </h3>
                                     </div>
@@ -1115,84 +1278,135 @@ function ManualBookingPage() {
                                             onClick={() =>
                                                 removeSession(session.id)
                                             }
-                                            className="inline-flex items-center gap-1.5 text-xs font-medium text-red-700 transition hover:text-red-900"
+                                            className="inline-flex items-center gap-1.5 text-sm font-medium text-red-700 transition hover:text-red-900"
                                         >
-                                            <Trash2 size={14} />
+                                            <Trash2 size={16} />
                                             Remove
                                         </button>
                                     )}
                                 </div>
 
-                                <div className="grid gap-4 sm:grid-cols-2">
+                                <div className="grid gap-5 sm:grid-cols-2">
                                     <div>
                                         <label className={LABEL_CLASS}>
-                                            Start Date and Time *
+                                            Session Date *
                                         </label>
                                         <div className="relative">
-                                            <Clock3
-                                                size={15}
-                                                className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9A8274]"
-                                            />
                                             <input
                                                 required
-                                                type="datetime-local"
-                                                min={getCurrentLocalDateTime()}
-                                                value={session.startAt}
+                                                type="text"
+                                                inputMode="numeric"
+                                                placeholder="DD/MM/YYYY"
+                                                maxLength={10}
+                                                value={session.sessionDate}
                                                 onChange={(event) =>
                                                     updateSession(
                                                         session.id,
                                                         {
-                                                            startAt:
-                                                            event.target
-                                                                .value,
+                                                            sessionDate: formatDateInput(
+                                                                event.target.value
+                                                            ),
                                                         }
                                                     )
                                                 }
-                                                className={`${INPUT_CLASS} pl-9`}
+                                                className={INPUT_CLASS + " pr-12"}
                                             />
+                                            <input
+                                                ref={(element) => {
+                                                    datePickerRefs.current[session.id] = element;
+                                                }}
+                                                type="date"
+                                                aria-label="Choose session date"
+                                                min={getTodayLocalDate()}
+                                                value={
+                                                    parseDisplayDate(session.sessionDate) ?? ""
+                                                }
+                                                onChange={(event) =>
+                                                    updateSession(
+                                                        session.id,
+                                                        {
+                                                            sessionDate: formatDateForDisplay(
+                                                                event.target.value
+                                                            ),
+                                                        }
+                                                    )
+                                                }
+                                                tabIndex={-1}
+                                                className="pointer-events-none absolute h-px w-px opacity-0"
+                                            />
+                                            <button
+                                                type="button"
+                                                aria-label="Open calendar"
+                                                onClick={() => {
+                                                    const picker = datePickerRefs.current[session.id];
+                                                    if (picker) {
+                                                        if (typeof picker.showPicker === "function") {
+                                                            picker.showPicker();
+                                                        } else {
+                                                            picker.click();
+                                                        }
+                                                    }
+                                                }}
+                                                className="absolute inset-y-0 right-0 flex w-12 items-center justify-center rounded-r-lg text-[#806F64] transition hover:text-[#7A1020]"
+                                            >
+                                                <CalendarDays size={18} />
+                                            </button>
                                         </div>
+                                        <p className="mt-1 text-xs text-[#9A8274]">
+                                            Enter the date as DD/MM/YYYY or use the calendar.
+                                        </p>
                                     </div>
 
                                     <div>
                                         <label className={LABEL_CLASS}>
-                                            End Date and Time *
+                                            Timing Preset *
                                         </label>
-                                        <div className="relative">
-                                            <Clock3
-                                                size={15}
-                                                className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9A8274]"
-                                            />
-                                            <input
-                                                required
-                                                type="datetime-local"
-                                                min={
-                                                    session.startAt ||
-                                                    getCurrentLocalDateTime()
-                                                }
-                                                value={session.endAt}
-                                                onChange={(event) =>
-                                                    updateSession(
-                                                        session.id,
-                                                        {
-                                                            endAt:
-                                                            event.target
-                                                                .value,
-                                                        }
-                                                    )
-                                                }
-                                                className={`${INPUT_CLASS} pl-9`}
-                                            />
-                                        </div>
+                                        <select
+                                            required
+                                            value={
+                                                session.timingPresetId ?? ""
+                                            }
+                                            onChange={(event) =>
+                                                updateSession(
+                                                    session.id,
+                                                    {
+                                                        timingPresetId:
+                                                            event.target.value
+                                                                ? Number(
+                                                                    event.target.value
+                                                                )
+                                                                : null,
+                                                    }
+                                                )
+                                            }
+                                            disabled={
+                                                isLoadingVenueData ||
+                                                timingPresets.length === 0
+                                            }
+                                            className={INPUT_CLASS}
+                                        >
+                                            <option value="" disabled>
+                                                Select a timing preset
+                                            </option>
+                                            {timingPresets.map((preset) => (
+                                                <option
+                                                    key={preset.id}
+                                                    value={preset.id}
+                                                >
+                                                    {preset.name}
+                                                </option>
+                                            ))}
+                                        </select>
                                     </div>
                                 </div>
 
-                                <div className="mt-5">
-                                    <div className="mb-3 flex items-center justify-between gap-3">
-                                        <label className="text-xs font-medium text-[#806F64]">
+                                <div className="mt-6">
+                                    <div className="mb-4 flex items-center justify-between gap-3">
+                                        <label className="text-sm font-medium text-[#806F64]">
                                             Allocate Venue Spaces *
                                         </label>
 
-                                        <span className="text-[10px] text-[#9A8274]">
+                                        <span className="text-xs text-[#9A8274]">
                                             {session.venueSpaceIds.length}{" "}
                                             selected
                                         </span>
@@ -1228,12 +1442,12 @@ function ManualBookingPage() {
                                                         />
 
                                                         <span className="min-w-0">
-                                                            <span className="block text-xs font-semibold text-[#4A0712]">
+                                                            <span className="block text-sm font-semibold text-[#4A0712]">
                                                                 {space.name}
                                                             </span>
 
                                                             {space.description && (
-                                                                <span className="mt-1 block text-[10px] leading-relaxed text-[#9A8274]">
+                                                                <span className="mt-1 block text-xs leading-relaxed text-[#9A8274]">
                                                                     {space.description}
                                                                 </span>
                                                             )}
@@ -1243,7 +1457,7 @@ function ManualBookingPage() {
                                             })}
                                         </div>
                                     ) : (
-                                        <p className="rounded-lg border border-dashed border-[#E8DCCF] bg-[#FFFDF9] px-3 py-4 text-center text-xs text-[#9A8274]">
+                                        <p className="rounded-lg border border-dashed border-[#E8DCCF] bg-[#FFFDF9] px-3 py-4 text-center text-sm text-[#9A8274]">
                                             Venue spaces will appear here
                                             once available.
                                         </p>
@@ -1272,7 +1486,7 @@ function ManualBookingPage() {
                                 navigate("/dashboard/bookings")
                             }
                             disabled={isSubmitting}
-                            className="h-11 rounded-lg border border-[#D9C4A5] bg-[#FFFDF9] px-6 text-xs font-semibold text-[#806F64] transition hover:bg-[#FAF6F0] disabled:opacity-50"
+                            className="h-12 rounded-lg border border-[#D9C4A5] bg-[#FFFDF9] px-7 text-base font-semibold text-[#806F64] transition hover:bg-[#FAF6F0] disabled:opacity-50"
                         >
                             Cancel
                         </button>
@@ -1281,16 +1495,17 @@ function ManualBookingPage() {
                             type="submit"
                             disabled={
                                 isSubmitting ||
-                                isLoadingSpaces ||
+                                isLoadingVenueData ||
                                 selectedVenueId === null ||
-                                venueSpaces.length === 0
+                                venueSpaces.length === 0 ||
+                                timingPresets.length === 0
                             }
-                            className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-[#7A1020] px-7 text-xs font-semibold text-[#FAF6F0] shadow-sm transition hover:bg-[#4A0712] disabled:cursor-not-allowed disabled:opacity-50"
+                            className="inline-flex h-12 items-center justify-center gap-2 rounded-lg bg-[#7A1020] px-8 text-base font-semibold text-[#FAF6F0] shadow-sm transition hover:bg-[#4A0712] disabled:cursor-not-allowed disabled:opacity-50"
                         >
                             {isSubmitting ? (
                                 <>
                                     <Loader2
-                                        size={15}
+                                        size={18}
                                         className="animate-spin"
                                     />
                                     Creating Booking...
@@ -1301,7 +1516,7 @@ function ManualBookingPage() {
                         </button>
                     </div>
 
-                    <p className="text-right text-[10px] text-[#9A8274]">
+                    <p className="text-right text-xs text-[#9A8274]">
                         Fields marked with * are required.
                     </p>
                 </section>
